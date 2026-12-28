@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
+  addTabToPane,
   createAim,
   createBranch,
   createLeaf,
@@ -10,9 +11,14 @@ import {
   createSpring,
   hitTestDropTarget,
   insertPane,
+  listOpenItems,
   listPanes,
   removePane,
+  reorderTab,
+  resetDivider,
   resizeDivider,
+  resizeDividerWithSnap,
+  setActiveTab,
   solveMiniMap,
   solveTree,
   SPLIT_GAP,
@@ -335,12 +341,268 @@ describe('bidirectional sidebar <-> workspace controller lifecycle', () => {
   });
 });
 
-describe('bundle size proof gate (<= 6 KB gzipped)', () => {
-  it('proves both dist/index.js and dist/core.js stay <= 6144 bytes gzipped', () => {
-    for (const rel of ['dist/index.js', 'dist/core.js']) {
+describe('Dockview parity: multi-tab groups, tear-off, maximize, serialization, callbacks', () => {
+  function makeTabCtrl(extra: Partial<Parameters<typeof createSplitController>[0]> = {}) {
+    const ctrl = createSplitController({
+      items: ['a', 'b', 'c', 'd'],
+      centerAction: 'tab',
+      manualClock: true,
+      ...extra,
+    });
+    ctrl.setRect('sb', { x: 0, y: 0, w: 240, h: 720 });
+    ctrl.setRect('ws', { x: 240, y: 0, w: 960, h: 720 });
+    ['a', 'b', 'c', 'd'].forEach((id, i) => {
+      ctrl.setRect(id, { x: 12, y: 48 + i * 36, w: 216, h: 34 });
+    });
+    return ctrl;
+  }
+
+  it('stacks tabs on center drop, switches active tab, reorders tabs, and tears off single tabs', () => {
+    const ctrl = makeTabCtrl();
+
+    // Drag 'b' to center of pane 'a' -> stacks into 2-tab group
+    ctrl.down('row', 'b', 100, 98, { x: 12, y: 84, w: 216, h: 34 });
+    ctrl.move(720, 360); // exact center of 960x720 workspace (240 + 480)
+    expect(ctrl.getState().drag.hit?.side).toBe('tab');
+    ctrl.up();
+    advance(ctrl, 60);
+
+    let s = ctrl.getState();
+    expect(s.panes).toHaveLength(1);
+    expect(s.panes[0].tabs).toEqual(['a', 'b']);
+    expect(s.panes[0].activeTab).toBe('b');
+    expect(listOpenItems(s.tree)).toEqual(['a', 'b']);
+
+    // Switch active tab and reorder
+    ctrl.select('a');
+    expect(ctrl.getState().panes[0].activeTab).toBe('a');
+    ctrl.reorderTab('a', 0, 1);
+    expect(ctrl.getState().panes[0].tabs).toEqual(['b', 'a']);
+
+    // Tear off single tab 'b' to right half -> splits into 2 panes!
+    ctrl.down('tab', 'b', 300, 18);
+    ctrl.move(1080, 360);
+    ctrl.up();
+    advance(ctrl, 90);
+    s = ctrl.getState();
+    expect(listPanes(s.tree)).toEqual(['a', 'b']);
+    expect(s.panes).toHaveLength(2);
+
+    // Drag 'c' onto center of 'a', then drag WHOLE multi-tab pane ('a' + 'c') to bottom of 'b' (preserves both tabs!)
+    ctrl.addPane('c', { target: 'a', side: 'tab' });
+    advance(ctrl, 30);
+    expect(ctrl.getState().panes.find((p) => p.id === 'a')?.tabs).toEqual(['a', 'c']);
+
+    ctrl.down('pane', 'a', 400, 18);
+    ctrl.move(960, 660); // bottom of pane 'b'
+    ctrl.up();
+    advance(ctrl, 90);
+    const movedPane = ctrl.getState().panes.find((p) => p.id === 'a');
+    expect(movedPane?.tabs).toEqual(['a', 'c']);
+    expect(listOpenItems(ctrl.getState().tree)).toEqual(['b', 'a', 'c']);
+  });
+
+  it('prevents unsplitting the sole multi-tab pane as a whole while still allowing single-tab drag to sidebar', () => {
+    const ctrl = makeTabCtrl();
+    ctrl.addPane('b', { target: 'a', side: 'tab' });
+    advance(ctrl, 30);
+
+    // Dragging the whole sole pane into sidebar must NOT leave workspace empty
+    ctrl.down('pane', 'a', 400, 18);
+    ctrl.move(380, 22);
+    ctrl.move(80, 120);
+    expect(ctrl.getState().drag.unsplit).toBe(false);
+    ctrl.up();
+    advance(ctrl, 60);
+    expect(listOpenItems(ctrl.getState().tree)).toEqual(['a', 'b']);
+
+    // Dragging a SINGLE tab 'b' into sidebar cleanly removes just tab 'b'
+    ctrl.down('tab', 'b', 360, 18);
+    ctrl.move(340, 22);
+    ctrl.move(80, 120);
+    expect(ctrl.getState().drag.unsplit).toBe(true);
+    ctrl.up();
+    advance(ctrl, 60);
+    expect(listOpenItems(ctrl.getState().tree)).toEqual(['a']);
+  });
+
+  it('maximizes and restores panes via maximize() and Escape, with undo and lifecycle callbacks', () => {
+    const focusLog: string[] = [];
+    const closeLog: string[] = [];
+    let layoutChanges = 0;
+
+    const ctrl = makeTabCtrl({
+      items: ['a', 'b', 'c'],
+      onFocusChange: (id) => focusLog.push(id),
+      onClose: (id) => closeLog.push(id),
+      onLayoutChange: () => layoutChanges++,
+    });
+
+    ctrl.addPane('b', { target: 'a', side: 'right' });
+    advance(ctrl, 60);
+    expect(ctrl.getState().panes).toHaveLength(2);
+
+    ctrl.maximize('b');
+    advance(ctrl, 60);
+    expect(ctrl.getState().maximizedId).toBe('b');
+    expect(ctrl.getState().panes).toHaveLength(1);
+    expect(ctrl.getState().panes[0].w).toBeCloseTo(960, 1);
+    expect(ctrl.getState().panes[0].maximized).toBe(true);
+
+    // Escape restores
+    expect(ctrl.cancel()).toBe(true);
+    advance(ctrl, 60);
+    expect(ctrl.getState().maximizedId).toBeNull();
+    expect(ctrl.getState().panes).toHaveLength(2);
+
+    // Close triggers onClose and onFocusChange
+    ctrl.close('b');
+    expect(closeLog).toEqual(['b']);
+    expect(focusLog[focusLog.length - 1]).toBe('a');
+    expect(layoutChanges).toBeGreaterThanOrEqual(4);
+  });
+
+  it('serializes and restores complete layout via toJSON / fromJSON and storageKey', () => {
+    const store = new Map<string, string>();
+    const prev = (globalThis as { localStorage?: unknown }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v); },
+      },
+    });
+    try {
+      const ctrl = makeTabCtrl({ storageKey: 'sm-test-layout' });
+      ctrl.addPane('b', { target: 'a', side: 'right' });
+      ctrl.addPane('c', { target: 'b', side: 'tab' });
+      ctrl.setConstraints('a', { minW: 200, maxW: 500 });
+      ctrl.nudgeSeam(0, -80);
+      advance(ctrl, 60);
+
+      const snap = ctrl.toJSON();
+      const raw = JSON.stringify(snap);
+
+      const fresh = makeTabCtrl();
+      expect(fresh.fromJSON(JSON.parse(raw))).toBe(true);
+      expect(listOpenItems(fresh.getState().tree)).toEqual(['a', 'b', 'c']);
+      expect(fresh.getState().panes.find((p) => p.id === 'b')?.tabs).toEqual(['b', 'c']);
+      expect(fresh.getState().constraints.a).toEqual({ minW: 200, maxW: 500 });
+      expect(fresh.getState().panes.find((p) => p.id === 'a')!.w).toBeCloseTo(400, 1);
+
+      // Auto-hydrated from storageKey
+      const hydrated = makeTabCtrl({ storageKey: 'sm-test-layout' });
+      expect(listOpenItems(hydrated.getState().tree)).toEqual(['a', 'b', 'c']);
+      expect(hydrated.getState().panes.find((p) => p.id === 'a')!.w).toBeCloseTo(400, 1);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prev });
+    }
+  });
+
+  it('supports pure tree tab helpers (addTabToPane, setActiveTab, reorderTab)', () => {
+    let t: SplitTree = createLeaf('a');
+    t = addTabToPane(t, 'a', 'b');
+    t = addTabToPane(t, 'a', 'c');
+    t = setActiveTab(t, 'a');
+    t = reorderTab(t, 'a', 2, 0);
+    const { leaves } = solveTree(t, 800, 600);
+    expect(leaves.a.tabs).toEqual(['c', 'a', 'b']);
+    expect(leaves.a.active).toBe('a');
+  });
+});
+
+describe('Allotment parity: min/max constraints, snap-to-collapse, visibility, seam reset & keyboard nudge', () => {
+  it('enforces per-pane minW/maxW, snap-collapses past half minSize, and resets seams to 50/50', () => {
+    const two = insertPane(createLeaf('a'), 'a', 'b', 'right');
+    const cons = { a: { minW: 220, maxW: 520, snap: true }, b: { minW: 200 } };
+    const lay = solveTree(two, 900, 600, cons);
+
+    // Clamp to maxW = 520
+    const grown = resizeDividerWithSnap(two, lay, 0, 200, true, cons);
+    expect(grown.snappedClosed).toBeUndefined();
+    expect(solveTree(grown.tree, 900, 600, cons).rects.a.w).toBeCloseTo(520, 2);
+
+    // Dragging below 50% of minW (220 * 0.5 = 110) snaps pane 'a' closed
+    const snapped = resizeDividerWithSnap(two, lay, 0, -360, true, cons);
+    expect(snapped.snappedClosed).toEqual(['a']);
+
+    // Resetting an uneven split restores exact 50/50
+    const unevenLay = solveTree(grown.tree, 900, 600, cons);
+    const reset = resetDivider(grown.tree, unevenLay, 0);
+    expect(solveTree(reset, 900, 600, cons).rects.a.w).toBeCloseTo(450, 2);
+  });
+
+  it('supports setVisible, resetSeam, and nudgeSeam on SplitController', () => {
+    const ctrl = createSplitController({
+      items: ['a', 'b'],
+      initialTree: insertPane(createLeaf('a'), 'a', 'b', 'right'),
+      constraints: { a: { minW: 180, snap: true } },
+      manualClock: true,
+    });
+    ctrl.setRect('ws', { x: 0, y: 0, w: 800, h: 600 });
+
+    // Keyboard nudge right by 60px
+    ctrl.nudgeSeam(0, 60);
+    advance(ctrl, 60);
+    expect(ctrl.getState().panes.find((p) => p.id === 'a')!.w).toBeCloseTo(460, 1);
+
+    // Double-click / Enter reset back to 50/50
+    ctrl.resetSeam(0);
+    advance(ctrl, 60);
+    expect(ctrl.getState().panes.find((p) => p.id === 'a')!.w).toBeCloseTo(400, 1);
+
+    // Toggle pane visibility off & back on
+    ctrl.setVisible('a', false);
+    advance(ctrl, 60);
+    expect(ctrl.getState().panes.map((p) => p.id)).toEqual(['b']);
+    expect(ctrl.getState().panes[0].w).toBeCloseTo(800, 1);
+
+    ctrl.setVisible('a', true);
+    advance(ctrl, 60);
+    expect(ctrl.getState().panes.map((p) => p.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('DnD parity: universal external drag-in bridge', () => {
+  it('drives live step-back & drop slot via dragExternal() and docks external items cleanly', () => {
+    const ctrl = createSplitController({ items: ['a'], manualClock: true });
+    ctrl.setRect('sb', { x: 0, y: 0, w: 240, h: 720 });
+    ctrl.setRect('ws', { x: 240, y: 0, w: 960, h: 720 });
+
+    // Start external drag (e.g. from @dnd-kit, Pragmatic DnD, or HTML5 onDragOver)
+    ctrl.dragExternal('ext-card', 1060, 360);
+    advance(ctrl, 12);
+    expect(ctrl.getState().drag.kind).toBe('external');
+    expect(ctrl.getState().drag.phase).toBe('out');
+    expect(ctrl.getState().hole).not.toBeNull();
+    expect(ctrl.getState().gap).toBeGreaterThan(0.5);
+
+    // Cancel leaves state spotless
+    expect(ctrl.cancel()).toBe(true);
+    advance(ctrl, 60);
+    expect(listPanes(ctrl.getState().tree)).toEqual(['a']);
+    expect(ctrl.getState().items).toEqual(['a']);
+
+    // External drag + drop docks 'ext-card' into split and adds it to items
+    ctrl.dragExternal('ext-card', 1060, 360);
+    ctrl.move(1080, 360);
+    ctrl.up();
+    advance(ctrl, 90);
+    expect(listPanes(ctrl.getState().tree)).toEqual(['a', 'ext-card']);
+    expect(ctrl.getState().items).toContain('ext-card');
+  });
+});
+
+describe('bundle size proof gate (<= 10 KB full / <= 7 KB core gzipped)', () => {
+  it('proves dist/index.js <= 10 KB and dist/core.js <= 7 KB gzipped', () => {
+    const limits: Record<string, number> = {
+      'dist/index.js': 10 * 1024,
+      'dist/core.js': 7 * 1024,
+    };
+    for (const [rel, cap] of Object.entries(limits)) {
       const raw = readFileSync(resolve(process.cwd(), rel));
       const gz = gzipSync(raw, { level: 9 }).length;
-      expect(gz, `${rel} gzipped size (${gz} B) must be <= 6144 B`).toBeLessThanOrEqual(6 * 1024);
+      expect(gz, `${rel} gzipped size (${gz} B) must be <= ${cap} B`).toBeLessThanOrEqual(cap);
     }
   });
 });

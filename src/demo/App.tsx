@@ -1,18 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   SplitMiniMap,
   SplitSidebar,
   SplitSidebarRow,
   SplitWorkspace,
+  listOpenItems,
+  listPanes,
   useSplitState,
   useSplitWorkspace,
+  type PaneHandleProps,
+  type PaneHelpers,
+  type PaneRenderState,
   type SplitController,
   type SplitWorkspaceState,
 } from '../lib';
-import { listPanes } from '../lib/core';
-import { CODE_LINES, DIFF_LINES, ITEMS, LOG_LINES, SQL_LINES, type ItemKind, type WorkspaceItem } from './data';
+import {
+  ALL_ITEMS,
+  CODE_LINES,
+  DIFF_LINES,
+  EXTRA_ITEMS,
+  ITEMS,
+  LOG_LINES,
+  SQL_LINES,
+  WEBHOOK_LINES,
+  type ItemKind,
+  type WorkspaceItem,
+} from './data';
 
-const ITEM_MAP = Object.fromEntries(ITEMS.map((item) => [item.id, item])) as Record<string, WorkspaceItem>;
+const ITEM_MAP = Object.fromEntries(ALL_ITEMS.map((item) => [item.id, item])) as Record<string, WorkspaceItem>;
 
 function FileIcon({ kind, className }: { kind: ItemKind; className?: string }) {
   if (kind === 'doc') {
@@ -142,9 +157,10 @@ function PaneBody({ id }: { id: string }) {
     );
   }
 
+  const lines = id === 'webhook' ? WEBHOOK_LINES : SQL_LINES;
   return (
     <div className="code-block">
-      {SQL_LINES.map((row) => (
+      {lines.map((row) => (
         <div className="code-line" key={row.n}>
           <span className="line-no">{row.n}</span>
           <span className={row.kind ? `tok-${row.kind}` : undefined}>{row.text}</span>
@@ -155,45 +171,119 @@ function PaneBody({ id }: { id: string }) {
 }
 
 function PaneView({
-  id,
+  pane,
   focused,
   canClose,
-  onFocus,
+  canMaximize,
+  onSelect,
   onClose,
+  onMaximize,
   handleProps,
+  helpers,
 }: {
-  id: string;
+  pane: Pick<PaneRenderState, 'id' | 'tabs' | 'activeTab' | 'maximized'>;
   focused: boolean;
   canClose: boolean;
-  onFocus?: () => void;
-  onClose?: () => void;
-  handleProps?: { onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void };
+  canMaximize: boolean;
+  onSelect?: (id: string) => void;
+  onClose?: (id: string) => void;
+  onMaximize?: () => void;
+  handleProps?: PaneHandleProps;
+  helpers?: PaneHelpers;
 }) {
-  const item = ITEM_MAP[id];
+  const activeItem = ITEM_MAP[pane.activeTab] ?? ITEM_MAP[pane.id];
+  const multiTab = pane.tabs.length > 1;
+
   return (
     <div className="pane-shell">
-      <div className={`pane-header ${focused ? 'focused' : ''}`} data-pane-handle={id} {...handleProps}>
-        <div className="pane-header-left">
-          <FileIcon kind={item.kind} className="sb-row-icon" />
-          <span className="pane-title">{item.title}</span>
-          <span className="pane-folder">{item.folder}</span>
-        </div>
-        {canClose && onClose && (
-          <button
-            type="button"
-            className="pane-close"
-            aria-label={`Close ${item.title}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={onClose}
-          >
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M3 3l6 6M9 3l-6 6" strokeLinecap="round" />
-            </svg>
-          </button>
+      <div
+        className={`pane-header ${focused ? 'focused' : ''} ${multiTab ? 'has-tabs' : ''}`}
+        data-pane-handle={pane.id}
+        {...handleProps}
+      >
+        {multiTab ? (
+          <div className="pane-tabs" role="tablist">
+            {pane.tabs.map((tabId) => {
+              const tabItem = ITEM_MAP[tabId];
+              const isActive = tabId === pane.activeTab;
+              return (
+                <div
+                  key={tabId}
+                  role="tab"
+                  aria-selected={isActive}
+                  data-sm-tab={tabId}
+                  className={`pane-tab ${isActive ? 'is-active' : ''}`}
+                  {...(helpers ? helpers.tabHandleProps(tabId) : undefined)}
+                  onClick={() => onSelect?.(tabId)}
+                >
+                  <FileIcon kind={tabItem.kind} className="pane-tab-icon" />
+                  <span className="pane-tab-title">{tabItem.title}</span>
+                  {canClose && onClose && (
+                    <button
+                      type="button"
+                      className="pane-tab-close"
+                      aria-label={`Close ${tabItem.title}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClose(tabId);
+                      }}
+                    >
+                      <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6">
+                        <path d="M3 3l6 6M9 3l-6 6" strokeLinecap="round" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="pane-header-left">
+            <FileIcon kind={activeItem.kind} className="sb-row-icon" />
+            <span className="pane-title">{activeItem.title}</span>
+            <span className="pane-folder">{activeItem.folder}</span>
+          </div>
         )}
+
+        <div className="pane-actions">
+          {canMaximize && onMaximize && (
+            <button
+              type="button"
+              className={`pane-btn ${pane.maximized ? 'is-active' : ''}`}
+              aria-label={pane.maximized ? 'Restore pane' : `Maximize ${activeItem.title}`}
+              title={pane.maximized ? 'Restore (Esc)' : 'Maximize'}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onMaximize}
+            >
+              {pane.maximized ? (
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
+                  <path d="M4.5 2v2.5H2M7.5 10V7.5H10" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              ) : (
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
+                  <path d="M2.5 5V2.5H5M9.5 7v2.5H7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </button>
+          )}
+          {canClose && !multiTab && onClose && (
+            <button
+              type="button"
+              className="pane-btn"
+              aria-label={`Close ${activeItem.title}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onClose(pane.activeTab)}
+            >
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M3 3l6 6M9 3l-6 6" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
       </div>
-      <div className="pane-body" onPointerDown={onFocus}>
-        <PaneBody id={id} />
+      <div className="pane-body" onPointerDown={() => onSelect?.(pane.activeTab)}>
+        <PaneBody id={pane.activeTab} />
       </div>
     </div>
   );
@@ -222,7 +312,12 @@ function MorphCard({ id, state }: { id: string; state: SplitWorkspaceState }) {
           opacity: Math.max(0, Math.min(1, (m - 0.14) / 0.86)),
         }}
       >
-        <PaneView id={id} focused={true} canClose={false} />
+        <PaneView
+          pane={{ id, tabs: [id], activeTab: id, maximized: false }}
+          focused={true}
+          canClose={false}
+          canMaximize={false}
+        />
       </div>
     </div>
   );
@@ -231,8 +326,9 @@ function MorphCard({ id, state }: { id: string; state: SplitWorkspaceState }) {
 function SidebarContent({ controller }: { controller: SplitController }) {
   const state = useSplitState(controller);
   const [copied, setCopied] = useState(false);
-  const openIds = new Set(listPanes(state.shownTree));
-  const isSplit = openIds.size >= 2;
+  const openItems = new Set(listOpenItems(state.shownTree));
+  const isSplit = listPanes(state.shownTree).length >= 2;
+  const pendingExtras = EXTRA_ITEMS.filter((item) => !state.items.includes(item.id));
 
   const copyInstall = () => {
     navigator.clipboard?.writeText('npm i @cristicretu/split-morph').catch(() => {});
@@ -258,7 +354,8 @@ function SidebarContent({ controller }: { controller: SplitController }) {
       <div className="sidebar-list">
         {state.items.map((id) => {
           const item = ITEM_MAP[id];
-          const inSplit = openIds.has(id);
+          if (!item) return null;
+          const inSplit = openItems.has(id);
           const focused = state.focusedId === id;
           return (
             <SplitSidebarRow key={id} id={id}>
@@ -270,6 +367,30 @@ function SidebarContent({ controller }: { controller: SplitController }) {
             </SplitSidebarRow>
           );
         })}
+
+        {pendingExtras.length > 0 && (
+          <div className="sidebar-extra">
+            <div className="sidebar-section">
+              <span className="section-label">Fixtures</span>
+            </div>
+            {pendingExtras.map((item) => (
+              <div
+                key={item.id}
+                draggable
+                data-ext-item={item.id}
+                className="sb-row"
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('text/split-morph', item.id);
+                  e.dataTransfer.setData('text/plain', item.id);
+                  e.dataTransfer.effectAllowed = 'copyMove';
+                }}
+              >
+                <FileIcon kind={item.kind} className="sb-row-icon" />
+                <span className="sb-row-title">{item.title}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="sidebar-footer">
@@ -314,10 +435,12 @@ export function App() {
   const isCapture = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('capture');
   const controller = useSplitWorkspace({
     items: ITEMS.map((i) => i.id),
+    centerAction: isCapture ? 'swap' : 'tab',
     manualClock: isCapture,
   });
   const state = useSplitState(controller);
-  const openCount = listPanes(state.tree).length;
+  const openItemCount = listOpenItems(state.tree).length;
+  const openPaneCount = listPanes(state.tree).length;
 
   useEffect(() => {
     if (isCapture) window.__smCtrl = controller;
@@ -330,14 +453,17 @@ export function App() {
     <SplitWorkspace
       controller={controller}
       className="app-root"
-      renderPane={(pane, handleProps) => (
+      renderPane={(pane, handleProps, helpers) => (
         <PaneView
-          id={pane.id}
-          focused={pane.id === state.focusedId}
-          canClose={openCount > 1}
-          onFocus={() => controller.select(pane.id)}
-          onClose={() => controller.close(pane.id)}
+          pane={pane}
+          focused={pane.id === state.focusedId || pane.tabs.includes(state.focusedId)}
+          canClose={openItemCount > 1}
+          canMaximize={openPaneCount > 1 || pane.maximized}
+          onSelect={(id) => controller.select(id)}
+          onClose={(id) => controller.close(id)}
+          onMaximize={() => controller.maximize(pane.id)}
           handleProps={handleProps}
+          helpers={helpers}
         />
       )}
       renderMorphCard={(id, s) => <MorphCard id={id} state={s} />}

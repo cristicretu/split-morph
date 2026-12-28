@@ -75,6 +75,28 @@ export const LOG_LINES: Array<{ time: string; level: 'ok' | 'dim' | 'warn'; msg:
   { time: '14:02:35', level: 'ok', msg: 'GET  /v1/invoices/in_3091  200  6 ms' },
 ];
 
+export const EXTRA_ITEMS: WorkspaceItem[] = [
+  { id: 'webhook', title: 'webhook-payload.json', folder: 'fixtures', kind: 'code' },
+];
+
+export const ALL_ITEMS: WorkspaceItem[] = [...ITEMS, ...EXTRA_ITEMS];
+
+export const WEBHOOK_LINES: Array<{ n: number; text: string; kind?: 'kw' | 'cm' }> = [
+  { n: 1, text: '{' },
+  { n: 2, text: '  "id": "evt_9f2a1c084e",' },
+  { n: 3, text: '  "type": "invoice.finalized",' },
+  { n: 4, text: '  "created": 1732024934,' },
+  { n: 5, text: '  "data": {' },
+  { n: 6, text: '    "invoice_id": "in_3091",' },
+  { n: 7, text: '    "organization": "org_48k2",' },
+  { n: 8, text: '    "subtotal_cents": 24000,' },
+  { n: 9, text: '    "tax_cents": 1980,' },
+  { n: 10, text: '    "total_cents": 25980,' },
+  { n: 11, text: '    "rounding": "half_even"' },
+  { n: 12, text: '  }' },
+  { n: 13, text: '}' },
+];
+
 export const SQL_LINES: Array<{ n: number; text: string; kind?: 'kw' | 'cm' }> = [
   { n: 1, text: '-- Enforce per-organization seat cap on active members', kind: 'cm' },
   { n: 2, text: 'ALTER TABLE organizations', kind: 'kw' },

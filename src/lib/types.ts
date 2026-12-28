@@ -1,13 +1,34 @@
 export type SplitDir = 'row' | 'col';
-export type DropSide = 'left' | 'right' | 'top' | 'bottom' | 'center';
+export type DropSide = 'left' | 'right' | 'top' | 'bottom' | 'center' | 'tab';
 export type DragPhase = 'idle' | 'press' | 'lifted' | 'out' | 'settling';
+export type CenterAction = 'swap' | 'tab';
 
-export interface SplitLeaf { id: string; w: number; }
-export interface SplitBranch { dir: SplitDir; kids: SplitNode[]; w: number; }
+export interface SplitLeaf {
+  id: string;
+  w: number;
+  tabs?: string[];
+  active?: string;
+}
+
+export interface SplitBranch {
+  dir: SplitDir;
+  kids: SplitNode[];
+  w: number;
+}
+
 export type SplitNode = SplitLeaf | SplitBranch;
 export type SplitTree = SplitNode | null;
 
 export interface Rect { x: number; y: number; w: number; h: number; }
+
+export interface PaneConstraints {
+  minW?: number;
+  minH?: number;
+  maxW?: number;
+  maxH?: number;
+  snap?: boolean;
+  visible?: boolean;
+}
 
 export interface Seam {
   path: number[];
@@ -21,8 +42,21 @@ export interface Seam {
   sizes: number[];
 }
 
-export interface SolvedLayout { rects: Record<string, Rect>; seams: Seam[]; panes: string[]; }
-export interface MiniMapRect { id: string; x: number; y: number; w: number; h: number; focused: boolean; }
+export interface SolvedLayout {
+  rects: Record<string, Rect>;
+  seams: Seam[];
+  panes: string[];
+  leaves: Record<string, SplitLeaf>;
+}
+
+export interface MiniMapRect {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  focused: boolean;
+}
 
 export interface DropAim {
   w: number;
@@ -34,14 +68,24 @@ export interface DropAim {
   oL: SolvedLayout;
   rL: SolvedLayout;
   armed: boolean;
+  centerAction: CenterAction;
+  dragTabs?: string[];
+  dragActive?: string;
 }
 
-export interface DropHit { home: boolean; tree: SplitTree; side: DropSide | null; }
+export interface DropHit {
+  home: boolean;
+  tree: SplitTree;
+  side: DropSide | null;
+  targetId?: string;
+}
+
 export interface Spring { v: number; t: number; vel: number; }
 
 export interface DragState {
   phase: DragPhase;
   id: string | null;
+  kind: 'row' | 'pane' | 'tab' | 'external' | null;
   morph: number;
   cardW: number;
   cardH: number;
@@ -52,6 +96,8 @@ export interface DragState {
 
 export interface PaneRenderState {
   id: string;
+  tabs: string[];
+  activeTab: string;
   x: number;
   y: number;
   w: number;
@@ -60,6 +106,16 @@ export interface PaneRenderState {
   bodyW: number;
   moving: boolean;
   landing: boolean;
+  maximized: boolean;
+}
+
+export interface SplitSnapshot {
+  v: 1;
+  items: string[];
+  tree: SplitTree;
+  focusedId: string;
+  maximizedId?: string | null;
+  constraints?: Record<string, PaneConstraints>;
 }
 
 export interface SplitWorkspaceState {
@@ -67,6 +123,7 @@ export interface SplitWorkspaceState {
   tree: SplitTree;
   shownTree: SplitTree;
   focusedId: string;
+  maximizedId: string | null;
   gap: number;
   panes: PaneRenderState[];
   seams: Seam[];
@@ -75,6 +132,7 @@ export interface SplitWorkspaceState {
   rowShift: Record<string, number>;
   activeSeam: number;
   canUndo: boolean;
+  constraints: Record<string, PaneConstraints>;
 }
 
 export interface SplitControllerOptions {
@@ -82,6 +140,12 @@ export interface SplitControllerOptions {
   initialTree?: SplitTree;
   focusedId?: string;
   maxPanes?: number;
+  centerAction?: CenterAction;
+  constraints?: Record<string, PaneConstraints>;
+  storageKey?: string;
   reducedMotion?: boolean;
   manualClock?: boolean;
+  onLayoutChange?: (snapshot: SplitSnapshot) => void;
+  onFocusChange?: (id: string) => void;
+  onClose?: (id: string) => void;
 }
