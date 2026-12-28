@@ -1,6 +1,6 @@
 # split-morph
 
-Docking workspaces, multi-tab groups, resizable split panels, and bidirectional sidebar-to-pane drag physics in one zero-dependency TypeScript + React package — **sub-microsecond 6-pane drag frames (`0.96 µs`)**, **3.06 KB** gzipped for standalone split panels, **10.51 KB** gzipped for the full suite.
+Docking workspaces, multi-tab groups, resizable split panels, and bidirectional sidebar-to-pane drag physics in one zero-dependency TypeScript + React package — **3.06 KB** gzipped for standalone split panels, **11.28 KB** gzipped for the full suite.
 
 Replaces Dockview, Allotment, `react-resizable-panels`, and custom DnD glue in a single package with critically-damped springs and zero layout reflow during drag.
 
@@ -17,8 +17,8 @@ Replaces Dockview, Allotment, `react-resizable-panels`, and custom DnD glue in a
 | Library / Entry | Gzipped | Brotli | Dependencies |
 | :--- | ---: | ---: | :--- |
 | **`@cristicretu/split-morph/group` (`<SplitGroup>`)** | **3.06 KB** | **2.79 KB** | **0** |
-| **`@cristicretu/split-morph/core` (headless)** | **7.42 KB** | **6.79 KB** | **0** |
-| **`@cristicretu/split-morph` (full React suite)** | **10.51 KB** | **9.51 KB** | **0** |
+| **`@cristicretu/split-morph/core` (headless)** | **8.03 KB** | **7.32 KB** | **0** |
+| **`@cristicretu/split-morph` (full React suite)** | **11.28 KB** | **10.19 KB** | **0** |
 | `react-resizable-panels` | ~10 KB | — | 0 |
 | `allotment` | ~14 KB | — | 1+ |
 | `@dnd-kit/core` + `sortable` | ~16 KB | — | 2+ |

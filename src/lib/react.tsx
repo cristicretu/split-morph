@@ -118,12 +118,12 @@ export function SplitWorkspace({ controller: ctrl, className, style, children, r
         { ref: wsRef, onDragOver, onDragLeave, onDrop, style: { position: 'relative', flex: 1, overflow: 'hidden' } },
         s.hole && h('div', {
           'data-sm-hole': tabHover ? 'tab' : 'split',
-          style: box(s.hole, { borderRadius: 10, background: ink(tabHover ? 0.045 : 0.035), border: tabHover ? `2px solid ${ink(0.28)}` : `1.5px dashed ${ink(0.16)}`, opacity: s.gap, zIndex: tabHover ? 25 : 0, pointerEvents: 'none' }),
+          style: box(s.hole, { borderRadius: 10, background: ink(tabHover ? 0.045 : 0.035), border: tabHover ? `2px solid ${ink(0.28)}` : `1.5px dashed ${ink(0.16)}`, opacity: s.holeOpacity, zIndex: tabHover ? 25 : 0, pointerEvents: 'none' }),
         }),
         s.panes.map((p) =>
           h(
             SplitPane,
-            { key: p.id, pane: p, gap: s.gap, focused: p.id === s.focusedId || p.tabs.includes(s.focusedId) },
+            { key: p.id, pane: p, gap: s.gap, focused: !p.exiting && (p.id === s.focusedId || p.tabs.includes(s.focusedId)) },
             renderPane(
               p,
               { onPointerDown: onDown((x, y) => ctrl.down('pane', p.id, x, y)), style: TOUCH_NONE },
@@ -161,17 +161,29 @@ export function SplitSidebarRow({ id, className, style, children }: { id: string
       'data-sm-row': id,
       className,
       onPointerDown: onDown((x, y, e) => ctrl.down('row', id, x, y, rectOf(e.currentTarget))),
-      style: { opacity: hm === 2 ? 0.34 : hm ? 0 : 1, transform: dy ? tr(0, dy) : undefined, transition: v & 4 ? '.18s' : undefined, touchAction: 'none', ...style },
+      style: { opacity: hm === 2 ? 0.34 : hm ? 0 : 1, transform: dy ? tr(0, dy) : undefined, transition: v & 4 ? 'transform 200ms cubic-bezier(0.23,1,0.32,1)' : undefined, touchAction: 'none', ...style },
     },
     children,
   );
 }
 
 export function SplitPane({ pane: p, gap = 0, focused = false, children }: { pane: PaneRenderState; gap?: number; focused?: boolean; children?: ReactNode }) {
-  const l = p.landing, a = l ? max(gap, 0.4) : gap;
+  const l = p.landing, ex = p.exiting, a = l ? max(gap, 0.4) : gap, fade = 1 - p.opacity;
+  const rad = ex ? 10 * fade : 10 * a;
+  const shadow = ex
+    ? `0 0 0 1px ${ink(0.06 * p.opacity)}`
+    : a > 0.01
+      ? sh(l ? a : 0.25 * a, 0.08 * (l ? 1 : a))
+      : p.moving
+        ? `0 0 24px ${ink(0.06)},0 0 0 1px ${ink(0.08)}`
+        : undefined;
+  const z = ex ? 0 : l ? 30 : focused ? 3 : 2;
+  const st = card(p, rad, shadow, z, p.scale);
+  if (p.opacity < 0.999) st.opacity = p.opacity;
+  if (ex) { st.pointerEvents = 'none'; if (fade > 0.04) st.filter = `blur(${(fade * 2).toFixed(2)}px)`; }
   return h(
     'div',
-    { 'data-sm-pane': p.id, style: card(p, 10 * a, a > 0.01 ? sh(l ? a : 0.25 * a, 0.08 * (l ? 1 : a)) : undefined, l ? 30 : focused ? 2 : 1, p.scale) },
+    { 'data-sm-pane': p.id, 'data-sm-exiting': ex ? '' : undefined, style: st },
     h('div', { style: { width: p.moving || gap > 0.002 ? p.bodyW : '100%', height: '100%' } }, children),
   );
 }

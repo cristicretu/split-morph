@@ -103,9 +103,11 @@ export interface PaneRenderState {
   w: number;
   h: number;
   scale: number;
+  opacity: number;
   bodyW: number;
   moving: boolean;
   landing: boolean;
+  exiting: boolean;
   maximized: boolean;
 }
 
@@ -128,6 +130,7 @@ export interface SplitWorkspaceState {
   panes: PaneRenderState[];
   seams: Seam[];
   hole: Rect | null;
+  holeOpacity: number;
   drag: DragState;
   rowShift: Record<string, number>;
   activeSeam: number;

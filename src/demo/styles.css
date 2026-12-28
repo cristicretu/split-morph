@@ -9,6 +9,7 @@
   --line-strong: rgba(0, 0, 0, 0.14);
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 * {
@@ -186,7 +187,11 @@ body,
   font-size: 10px;
   letter-spacing: -0.02em;
   cursor: pointer;
-  transition: border-color 0.14s, color 0.14s;
+  transition: border-color 140ms ease, color 140ms ease, transform 140ms var(--ease-out);
+}
+
+.install-pill:active {
+  transform: scale(0.97);
 }
 
 .install-pill:hover {
@@ -306,11 +311,21 @@ body,
   cursor: grab;
   flex-shrink: 1;
   min-width: 0;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: opacity 170ms var(--ease-out), transform 170ms var(--ease-out), background-color 140ms ease, color 140ms ease;
+
+  @starting-style {
+    opacity: 0;
+    transform: translate3d(-4px, 0, 0) scale(0.95);
+  }
 }
 
-.pane-tab:hover {
-  background: rgba(0, 0, 0, 0.04);
-  color: var(--ink-2);
+@media (hover: hover) and (pointer: fine) {
+  .pane-tab:hover {
+    background: rgba(0, 0, 0, 0.04);
+    color: var(--ink-2);
+  }
 }
 
 .pane-tab.is-active {
@@ -346,6 +361,7 @@ body,
   cursor: pointer;
   flex-shrink: 0;
   opacity: 0.55;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease, transform 130ms var(--ease-out);
 }
 
 .pane-tab:hover .pane-tab-close,
@@ -356,6 +372,12 @@ body,
 .pane-tab-close:hover {
   background: rgba(0, 0, 0, 0.08);
   color: var(--ink);
+}
+
+.pane-tab-close:active,
+.pane-add-tab:active,
+.pane-btn:active {
+  transform: scale(0.93);
 }
 
 .pane-add-tab {
@@ -371,6 +393,7 @@ body,
   cursor: pointer;
   flex-shrink: 0;
   margin-left: 2px;
+  transition: background-color 140ms ease, color 140ms ease, transform 130ms var(--ease-out);
 }
 
 .pane-add-tab:hover {
@@ -429,6 +452,7 @@ body,
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 130ms var(--ease-out);
 }
 
 .pane-btn:hover,
@@ -629,4 +653,15 @@ body,
   left: 0;
   top: 0;
   transform-origin: 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane-tab,
+  .pane-btn,
+  .pane-add-tab,
+  .pane-tab-close,
+  .install-pill {
+    transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+    transform: none !important;
+  }
 }

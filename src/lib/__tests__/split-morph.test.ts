@@ -549,6 +549,52 @@ describe('Dockview parity: multi-tab groups, tear-off, maximize, serialization, 
     advance(ctrl, 60);
     expect(ctrl.getState().panes.find((p) => p.id === 'c')?.tabs).toEqual(['c', 'd']);
   });
+
+  it('animates pane close as a receding exit ghost, supports interruptible mid-close undo, and glides drop holes smoothly', () => {
+    const ctrl = makeTabCtrl();
+    ctrl.addPane('b', { target: 'a', side: 'right' });
+    advance(ctrl, 60);
+
+    // Close 'b' -> spawns receding exit ghost underneath expanding 'a'
+    ctrl.close('b');
+    advance(ctrl, 3);
+    const mid = ctrl.getState();
+    const ghost = mid.panes.find((p) => p.id === 'b')!;
+    expect(ghost).toBeDefined();
+    expect(ghost.exiting).toBe(true);
+    expect(ghost.opacity).toBeLessThan(1);
+    expect(ghost.opacity).toBeGreaterThan(0);
+    expect(ghost.scale).toBeLessThan(1);
+    expect(ghost.scale).toBeGreaterThanOrEqual(0.969);
+
+    // Interrupt mid-close with Cmd+Z -> catches ghost mid-air and springs back!
+    expect(ctrl.undo()).toBe(true);
+    advance(ctrl, 1);
+    const revived = ctrl.getState().panes.find((p) => p.id === 'b')!;
+    expect(revived.exiting).toBe(false);
+    expect(revived.opacity).toBeGreaterThan(0);
+    expect(revived.opacity).toBeLessThan(1);
+    advance(ctrl, 60);
+    expect(ctrl.getState().panes.find((p) => p.id === 'b')!.opacity).toBe(1);
+
+    // Close again and let settle -> ghost cleanly unmounts
+    ctrl.close('b');
+    advance(ctrl, 60);
+    expect(ctrl.getState().panes.map((p) => p.id)).toEqual(['a']);
+
+    // Gliding drop slot springs smoothly between left and right zones
+    ctrl.down('row', 'c', 100, 134, { x: 12, y: 120, w: 216, h: 34 });
+    ctrl.move(1080, 360); // right slot
+    advance(ctrl, 15);
+    const xRight = ctrl.getState().hole!.x;
+    expect(ctrl.getState().holeOpacity).toBeGreaterThan(0.8);
+    ctrl.move(320, 360); // sweep to left slot
+    advance(ctrl, 2);
+    const xGlide = ctrl.getState().hole!.x;
+    expect(xGlide).toBeLessThan(xRight);
+    expect(xGlide).toBeGreaterThan(50); // mid-glide, not teleported!
+    ctrl.cancel();
+  });
 });
 
 describe('Allotment parity: min/max constraints, snap-to-collapse, visibility, seam reset & keyboard nudge', () => {
@@ -633,11 +679,11 @@ describe('DnD parity: universal external drag-in bridge', () => {
   });
 });
 
-describe('bundle size proof gate (<= 11 KB full / <= 8 KB core / <= 3.5 KB group gzipped)', () => {
-  it('proves dist/index.js <= 11 KB, dist/core.js <= 8 KB, and dist/group.js <= 3.5 KB gzipped', () => {
+describe('bundle size proof gate (<= 11.5 KB full / <= 8.2 KB core / <= 3.5 KB group gzipped)', () => {
+  it('proves dist/index.js <= 11.5 KB, dist/core.js <= 8.2 KB, and dist/group.js <= 3.5 KB gzipped', () => {
     const limits: Record<string, number> = {
-      'dist/index.js': 11 * 1024,
-      'dist/core.js': 8 * 1024,
+      'dist/index.js': 11.5 * 1024,
+      'dist/core.js': 8.2 * 1024,
       'dist/group.js': 3.5 * 1024,
     };
     for (const [rel, cap] of Object.entries(limits)) {

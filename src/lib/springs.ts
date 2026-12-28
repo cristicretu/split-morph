@@ -2,7 +2,7 @@ import type { Spring } from './types';
 
 export const SPLIT_STEP_BACK = 0.93;
 export const SPLIT_GAP = 10;
-export const SPLIT_DUR = 0.24;
+export const SPLIT_DUR = 0.22;
 export const { max, min, abs } = Math;
 
 export const createSpring = (v: number, t = v): Spring => ({ v, t, vel: 0 });

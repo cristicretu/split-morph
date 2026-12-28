@@ -7,6 +7,7 @@ import {
   hitTestDropTarget,
   insertPane,
   leafActive,
+  leafTabs,
   listOpenItems,
   listPanes,
   locate,
@@ -63,6 +64,7 @@ export interface SplitController {
 
 type DragKind = 'row' | 'pane' | 'tab' | 'external';
 type Frame = [Spring[], number, boolean, string[]];
+type ExitGhost = [string, string[], string, Rect, number, Spring, Spring];
 type Grab = [SplitTree, SolvedLayout, number, number, boolean];
 type TabDrag = [string, number, number, number, Rect, boolean];
 type HistEntry = [SplitTree, string[], string, string | null, Record<string, PaneConstraints>];
@@ -75,9 +77,11 @@ const EMPTY_SHIFT: Record<string, number> = {};
 const EMPTY_SEAMS: SolvedLayout['seams'] = [];
 const PH: DragPhase[] = ['idle', 'press', 'lifted', 'out', 'settling'];
 const ls = () => { try { return globalThis.localStorage; } catch { return null; } };
+const prefersReduced = () => { try { return !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 
 export function createSplitController(opts: SplitControllerOptions): SplitController {
-  const { initialTree, focusedId, maxPanes: maxP = MAX_PANES, centerAction = 'swap', storageKey, reducedMotion: calm, manualClock: manual, onLayoutChange, onFocusChange, onClose } = opts;
+  const { initialTree, focusedId, maxPanes: maxP = MAX_PANES, centerAction = 'swap', storageKey, manualClock: manual, onLayoutChange, onFocusChange, onClose } = opts;
+  const calm = opts.reducedMotion ?? prefersReduced();
   const sbScale = calm ? 1 : SPLIT_STEP_BACK;
 
   let items = [...opts.items];
@@ -95,12 +99,14 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
   };
   if (storageKey) try { applySnapData(JSON.parse(ls()?.getItem(storageKey) || 'null')); } catch { /* ignore */ }
 
-  let ws: Rect = { x: 240, y: 0, w: 960, h: 720 }, sb: Rect = { x: 0, y: 0, w: 240, h: 720 }, fullR: Rect = { x: 0, y: 0, w: 960, h: 720 };
-  const rows = new Map<string, Rect>(), frames = new Map<string, Frame>(), sp = mkS([0, 0, 0, 0]);
+  let ws: Rect = { x: 240, y: 0, w: 960, h: 720 }, sb: Rect = { x: 0, y: 0, w: 240, h: 720 };
+  const rows = new Map<string, Rect>(), frames = new Map<string, Frame>(), exits = new Map<string, ExitGhost>();
+  const sp = mkS([0, 0, 0, 0]), hs = mkS([0, 0, 0, 0, 0]);
 
   let ph = 0, held: string | null = null, kind: DragKind | null = null, staged = false, unsplit = false;
   let sx = 0, sy = 0, cx = 0, cy = 0, gdx = 24, gdy = 16, gfx = 0.5, rowR = Z;
   let origI = -1, liveI = -1, cW = 520, cH = 380;
+  let enterId: string | null = null, enterSide: DropSide | null = null;
   let tabD: TabDrag | null = null, aim: DropAim | null = null, hit: DropHit | null = null, grab: Grab | null = null;
   let lay!: SolvedLayout, state!: SplitWorkspaceState;
   let lShown: SplitTree = null, lW = -1, lH = -1, lCons: Record<string, PaneConstraints> | null = null;
@@ -118,15 +124,27 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
   const hasItem = (id: string) => !!locate(tree, id);
   const wholeLeaf = () => kind === 'pane';
   const canDrop = (id: string, whole = false) => hasItem(id) && (whole ? listPanes(tree).length > 1 : listOpenItems(tree).length > 1);
+
+  const spawnExit = (pid: string) => {
+    if (calm) return;
+    const r = lay?.rects[pid], lf = lay?.leaves[pid];
+    if (!r || !lf) return;
+    const f = frames.get(pid);
+    const exR: Rect = f ? { x: f[0][0].v, y: f[0][1].v, w: f[0][2].v, h: f[0][3].v } : r;
+    exits.set(pid, [pid, leafTabs(lf), leafActive(lf), exR, f ? f[1] : max(120, r.w), createSpring(1, 0), createSpring(f ? f[0][4].v : 1, 0.97)]);
+    frames.delete(pid);
+  };
+
   const patchCons = (id: string, patch: Partial<PaneConstraints>, undoable = false) => {
     if (undoable) save();
+    if (patch.visible === false && cons[id]?.visible !== false) spawnExit(id);
     cons = { ...cons, [id]: { ...cons[id], ...patch } };
     commit(!!calm, true);
   };
   const applySnapped = (ids?: string[]) => {
     if (!ids) return false;
     const next = { ...cons };
-    for (const id of ids) next[id] = { ...next[id], visible: false };
+    for (const id of ids) { spawnExit(id); next[id] = { ...next[id], visible: false }; }
     cons = next;
     return true;
   };
@@ -143,28 +161,65 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
       lShown = shown; lW = ws.w; lH = ws.h; lCons = cons;
     }
     const maxPane = maximized && lay.rects[maximized] && !staged ? maximized : null;
+    const bigB = maxPane ? lay.rects[maxPane] : null;
+    const kx = bigB ? ws.w / max(1, bigB.w) : 1, ky = bigB ? ws.h / max(1, bigB.h) : 1;
     const c = staged ? sbScale : 1, ox = ws.w * (1 - c) * 0.5, oy = ws.h * (1 - c) * 0.5;
     setS(sp[0], +staged, snap);
     const out = ph === 3 && hit?.side !== 'tab' ? held : null, g = SPLIT_GAP * sp[0].v;
     const panes: PaneRenderState[] = [], lp = lay.panes;
     let rowShift = EMPTY_SHIFT;
 
+    // Emit exiting ghosts underneath active panes (zero grey void!)
+    for (const eg of exits.values()) {
+      const [eid, etabs, eact, er, ebw, eop, esc] = eg;
+      if (lay.rects[eid]) continue;
+      const es = esc.v;
+      panes.push({
+        id: eid, tabs: etabs, activeTab: eact,
+        x: er.x + er.w * (1 - es) * 0.5, y: er.y + er.h * (1 - es) * 0.5,
+        w: er.w, h: er.h, scale: es, opacity: eop.v, bodyW: ebw,
+        moving: true, landing: false, exiting: true, maximized: false,
+      });
+    }
+
     for (let i = 0; i < lp.length; i++) {
       const id = lp[i], lf = lay.leaves[id];
-      if ((id === out && (!lf?.tabs || wholeLeaf())) || (maxPane && id !== maxPane)) continue;
-      const r = maxPane ? fullR : lay.rects[id];
-      const tx = ox + r.x * c, ty = oy + r.y * c, tw = r.w, th = r.h;
+      if (id === out && (!lf?.tabs || wholeLeaf())) continue;
+      const raw = lay.rects[id];
+      const rx = bigB ? (raw.x - bigB.x) * kx : raw.x, ry = bigB ? (raw.y - bigB.y) * ky : raw.y;
+      const rw = bigB ? raw.w * kx : raw.w, rh = bigB ? raw.h * ky : raw.h;
+      const tx = ox + rx * c, ty = oy + ry * c;
+
       let f = frames.get(id);
-      if (!f) frames.set(id, (f = mkF(id, [tx, ty, tw, th, c])));
+      if (!f) {
+        const rev = exits.get(id);
+        if (rev) {
+          exits.delete(id);
+          f = mkF(id, [rev[3].x, rev[3].y, rev[3].w, rev[3].h, rev[6].v, rev[5].v], false, rev[4]);
+        } else if (!snap && enterId === id) {
+          const sx0 = enterSide === 'right' ? tx + min(40, rw * 0.12) : enterSide === 'left' ? tx - min(40, rw * 0.12) : tx;
+          const sy0 = enterSide === 'bottom' ? ty + min(40, rh * 0.12) : enterSide === 'top' ? ty - min(40, rh * 0.12) : ty;
+          f = mkF(id, [sx0, sy0, rw, rh, 0.96, 0], false, rw);
+        } else {
+          f = mkF(id, [tx, ty, rw, rh, c, 1]);
+        }
+        frames.set(id, f);
+      }
+      if (enterId === id) enterId = null;
+
       const fs = f[0], sn = snap && !f[2];
-      const mv = !!(setS(fs[0], tx, sn) | setS(fs[1], ty, sn) | setS(fs[2], tw, sn) | setS(fs[3], th, sn) | setS(fs[4], c, sn));
+      const mv = !!(setS(fs[0], tx, sn) | setS(fs[1], ty, sn) | setS(fs[2], rw, sn) | setS(fs[3], rh, sn) | setS(fs[4], c, sn) | setS(fs[5], 1, sn));
       if (!mv) f[2] = false;
-      if (snap || (!mv && sp[0].v < 0.002 && !grab)) f[1] = max(120, tw);
+      // Expanding without drag: reflow immediately so no blank slab trails behind the sweep!
+      if (snap || (!staged && !grab && (!mv || rw > f[1]))) f[1] = max(120, rw);
+      // Cull settled off-screen siblings while another pane is maximized
+      if (maxPane && id !== maxPane && !mv) continue;
+
       const s = fs[4].v, q = g * 0.5 * s;
       panes.push({
         id, tabs: lf?.tabs ?? f[3], activeTab: lf ? leafActive(lf) : id,
         x: fs[0].v + q, y: fs[1].v + q, w: max(0, fs[2].v - g), h: max(0, fs[3].v - g),
-        scale: s, bodyW: f[1], moving: mv, landing: f[2], maximized: id === maxPane,
+        scale: s, opacity: fs[5].v, bodyW: f[1], moving: mv, landing: f[2], exiting: false, maximized: id === maxPane,
       });
     }
     if (frames.size > lp.length) for (const id of frames.keys()) if (!lay.rects[id] && id !== out) frames.delete(id);
@@ -175,11 +230,22 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
       for (let i = min(origI, liveI); i <= max(origI, liveI); i++) if (i !== origI) rowShift[items[i]] = origI < liveI ? -st : st;
     }
 
+    // Gliding drop slot spring (hs[0..3] rect + hs[4] opacity)
     const hr = staged ? lay.rects[hit?.side === 'tab' && hit.targetId ? hit.targetId : held!] : null;
+    if (hr) {
+      const hSnap = snap || hs[4].v < 0.05;
+      setS(hs[0], ox + (hr.x + 5) * c, hSnap);
+      setS(hs[1], oy + (hr.y + 5) * c, hSnap);
+      setS(hs[2], max(0, (hr.w - SPLIT_GAP) * c), hSnap);
+      setS(hs[3], max(0, (hr.h - SPLIT_GAP) * c), hSnap);
+      setS(hs[4], 1, snap);
+    } else setS(hs[4], 0, snap);
+
     state = {
       items, tree, shownTree: shown, focusedId: focused, maximizedId: maxPane, gap: sp[0].v, panes,
       seams: staged || maxPane ? EMPTY_SEAMS : lay.seams,
-      hole: hr ? { x: ox + (hr.x + 5) * c, y: oy + (hr.y + 5) * c, w: max(0, (hr.w - SPLIT_GAP) * c), h: max(0, (hr.h - SPLIT_GAP) * c) } : null,
+      hole: hs[4].v > 0.01 || hr ? { x: hs[0].v, y: hs[1].v, w: hs[2].v, h: hs[3].v } : null,
+      holeOpacity: hs[4].v,
       drag: { phase: PH[ph], id: held, kind, morph: sp[1].v, cardW: cW, cardH: cH, cardRect: ph < 2 ? Z : cardRect(), unsplit, hit },
       rowShift, activeSeam: grab ? grab[2] : -1, canUndo: hist.length > 0, constraints: cons,
     };
@@ -202,7 +268,8 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
 
   const land = (id: string) => {
     const cr = cardRect(), s = cardScaleFor(cW, cH), g = SPLIT_GAP * sp[0].v, q = g * 0.5 * s, pid = locate(tree, id)?.[0].id ?? id;
-    frames.set(pid, mkF(pid, [cr.x - ws.x - q, cr.y - ws.y - q, cr.w / s + g, cr.h / s + g, s], true, cW));
+    exits.delete(pid);
+    frames.set(pid, mkF(pid, [cr.x - ws.x - q, cr.y - ws.y - q, cr.w / s + g, cr.h / s + g, s, 1], true, cW));
   };
   const settle = (id: string, dst?: Rect) => {
     const cur = cardRect(), t = dst ?? rows.get(id) ?? rowR;
@@ -215,8 +282,10 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
     else { settle(id); if (emit) persist(); }
   };
 
-  const rmItem = (id: string, whole = false) => {
+  const rmItem = (id: string, whole = false, animateExit = false) => {
+    const oldLeaf = locate(tree, id)?.[0];
     tree = removePane(tree, id, whole);
+    if (animateExit && oldLeaf && !locate(tree, oldLeaf.id)) spawnExit(oldLeaf.id);
     if (maximized && !locate(tree, maximized)) maximized = null;
     if (focused === id || !locate(tree, focused)) { focused = listOpenItems(tree)[0] ?? items[0] ?? ''; onFocusChange?.(focused); }
     onClose?.(id);
@@ -239,16 +308,23 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
   const step = (dt: number): boolean => {
     let a = false, set = false, dirty = ph === 4;
     const dec = Math.exp(-W_DEF * dt);
-    for (let i = 0; i < 4; i++) {
-      const s = sp[i];
-      if (s.v !== s.t || s.vel) { dirty = true; if (stepSpring(s, dt, i > 1 ? 0.4 : 4e-4, SPLIT_DUR, dec)) { a = true; if (i) set = true; } }
-    }
-    for (const f of frames.values()) {
-      const fs = f[0];
-      for (let k = 0; k < 5; k++) {
-        const s = fs[k];
-        if (s.v !== s.t || s.vel) { dirty = true; if (stepSpring(s, dt, k === 4 ? 4e-4 : 0.4, SPLIT_DUR, dec)) a = true; }
+    const run = (arr: Spring[], cut: number, isSp?: boolean) => {
+      for (let i = 0; i < arr.length; i++) {
+        const s = arr[i];
+        if (s.v !== s.t || s.vel) {
+          dirty = true;
+          if (stepSpring(s, dt, isSp ? (i > 1 ? 0.4 : 4e-4) : (i >= cut ? 4e-4 : 0.4), SPLIT_DUR, dec)) { a = true; if (isSp && i) set = true; }
+        }
       }
+    };
+    run(sp, 0, true);
+    run(hs, 4);
+    for (const f of frames.values()) run(f[0], 4);
+    for (const [eid, eg] of exits) {
+      dirty = true;
+      const a1 = stepSpring(eg[5], dt, 4e-3, SPLIT_DUR, dec), a2 = stepSpring(eg[6], dt, 4e-4, SPLIT_DUR, dec);
+      if (!a1 && eg[5].v <= 0.01) exits.delete(eid);
+      else if (a1 || a2) a = true;
     }
     if (ph === 4 && !set) clear();
     if (dirty) sync(false);
@@ -282,18 +358,19 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
     getState: () => state,
     subscribe: (l) => (subs.add(l), () => subs.delete(l)),
     setRect(k, r) {
-      if (k === 'ws') { const ch = r!.w !== ws.w || r!.h !== ws.h; ws = r!; if (ch) { fullR = { x: 0, y: 0, w: ws.w, h: ws.h }; sync(true); } }
+      if (k === 'ws') { const ch = r!.w !== ws.w || r!.h !== ws.h; ws = r!; if (ch) sync(true); }
       else if (k === 'sb') sb = r!;
       else if (!ph) r ? rows.set(k, r) : rows.delete(k);
     },
     select,
-    close(id) { if (canDrop(id)) { save(); rmItem(id); commit(!!calm, true); } },
+    close(id) { if (canDrop(id)) { save(); rmItem(id, false, true); commit(!!calm, true); } },
     addPane(id, addOpts) {
       if (!items.includes(id)) items = [...items, id];
       save(); maximized = null;
       const side = addOpts?.side ?? 'right', target = addOpts?.target === undefined ? (locate(tree, focused)?.[0].id ?? listPanes(tree)[0] ?? null) : addOpts.target;
       const base = hasItem(id) ? removePane(tree, id) : tree;
       tree = side === 'tab' && target ? addTabToPane(base, target, id) : insertPane(base, target, id, side);
+      if (side !== 'tab') { enterId = id; enterSide = side; }
       focused = id; commit(!!calm, true); onFocusChange?.(id);
     },
     maximize(id) {
@@ -407,7 +484,7 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
     toJSON: snapshot,
     fromJSON(snap) {
       if (!snap || snap.v !== 1 || !Array.isArray(snap.items)) return false;
-      save(); applySnapData(snap); commit(true, true); onFocusChange?.(focused);
+      save(); exits.clear(); applySnapData(snap); commit(true, true); onFocusChange?.(focused);
       return true;
     },
     step,
