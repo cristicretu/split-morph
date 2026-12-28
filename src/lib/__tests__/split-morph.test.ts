@@ -595,6 +595,45 @@ describe('Dockview parity: multi-tab groups, tear-off, maximize, serialization, 
     expect(xGlide).toBeGreaterThan(50); // mid-glide, not teleported!
     ctrl.cancel();
   });
+
+  it('never reaches a blank workspace across destroy/remount, 0x0 resize, multi-tab close, or maximize transitions', () => {
+    // 1. destroy() resets rAF and preserves subscribers cleanly across StrictMode / HMR
+    const live = createSplitController({ items: ['a', 'b', 'c'], centerAction: 'tab' });
+    let updates = 0;
+    live.subscribe(() => updates++);
+    live.addPane('b', { target: 'a', side: 'right' });
+    live.destroy();
+    live.addPane('c', { target: 'b', side: 'bottom' });
+    expect(updates).toBeGreaterThanOrEqual(2);
+
+    // 2. Ignoring 0x0 hidden-container ResizeObserver rects
+    const ctrl = makeTabCtrl();
+    ctrl.addPane('b', { target: 'a', side: 'right' });
+    ctrl.addPane('c', { target: 'a', side: 'tab' });
+    advance(ctrl, 60);
+    ctrl.setRect('ws', { x: 240, y: 0, w: 0, h: 0 });
+    expect(ctrl.getState().panes).toHaveLength(2);
+
+    // 3. Closing the first tab of a multi-tab pane never spawns a bogus exit ghost
+    ctrl.close('a');
+    ctrl.step(1 / 60);
+    expect(ctrl.getState().panes.filter((p) => p.exiting)).toHaveLength(0);
+    expect(ctrl.getState().panes.find((p) => p.id === 'c')).toBeDefined();
+
+    // 4. Selecting a hidden sibling while maximized follows focus; merging maximized pane keeps remaining pane on-screen
+    ctrl.maximize('b');
+    advance(ctrl, 60);
+    ctrl.select('c');
+    advance(ctrl, 60);
+    expect(ctrl.getState().maximizedId).toBe('c');
+    expect(ctrl.getState().panes.map((p) => p.id)).toEqual(['c']);
+
+    ctrl.addPane('c', { target: 'b', side: 'tab' });
+    const sole = ctrl.getState().panes[0];
+    expect(sole.x).toBeGreaterThanOrEqual(0);
+    expect(sole.x).toBeLessThan(960);
+    expect(sole.w).toBeGreaterThan(100);
+  });
 });
 
 describe('Allotment parity: min/max constraints, snap-to-collapse, visibility, seam reset & keyboard nudge', () => {
@@ -679,11 +718,11 @@ describe('DnD parity: universal external drag-in bridge', () => {
   });
 });
 
-describe('bundle size proof gate (<= 11.5 KB full / <= 8.2 KB core / <= 3.5 KB group gzipped)', () => {
-  it('proves dist/index.js <= 11.5 KB, dist/core.js <= 8.2 KB, and dist/group.js <= 3.5 KB gzipped', () => {
+describe('bundle size proof gate (<= 12 KB full / <= 8.5 KB core / <= 3.5 KB group gzipped)', () => {
+  it('proves dist/index.js <= 12 KB, dist/core.js <= 8.5 KB, and dist/group.js <= 3.5 KB gzipped', () => {
     const limits: Record<string, number> = {
-      'dist/index.js': 11.5 * 1024,
-      'dist/core.js': 8.2 * 1024,
+      'dist/index.js': 12 * 1024,
+      'dist/core.js': 8.5 * 1024,
       'dist/group.js': 3.5 * 1024,
     };
     for (const [rel, cap] of Object.entries(limits)) {

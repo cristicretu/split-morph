@@ -32,8 +32,9 @@ export function useSplitWorkspace(options: SplitControllerOptions): SplitControl
   const ref = useRef<SplitController | null>(null);
   const ctrl = (ref.current ??= createSplitController(options));
   useEffect(() => {
-    const off = winBind('pointermove pointerup pointercancel keydown', (e) => {
+    const off = winBind('pointermove pointerup pointercancel blur keydown', (e) => {
       if (e.type[7] === 'm') ctrl.move((e as PointerEvent).clientX, (e as PointerEvent).clientY, (e as PointerEvent).altKey);
+      else if (e.type === 'blur') { const st = ctrl.getState(); if (st.drag.phase !== 'idle' || st.activeSeam >= 0) ctrl.cancel(); }
       else if (e.type[0] === 'k') {
         const k = e as KeyboardEvent;
         if ((k.key === 'Escape' && ctrl.cancel()) || ((k.metaKey || k.ctrlKey) && !k.shiftKey && /^z$/i.test(k.key) && !/INPUT|TEXTAREA/.test((k.target as HTMLElement)?.tagName!) && ctrl.undo())) k.preventDefault();

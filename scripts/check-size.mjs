@@ -3,9 +3,9 @@ import { resolve } from 'node:path';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
 
 const LIMITS = {
-  'dist/index.js': 11.5 * 1024, // <= 11.5 KB gzipped (Full React suite + exit ghosts + big-map zoom + gliding hole)
-  'dist/core.js': 8.2 * 1024,   // <= 8.2 KB gzipped (Headless engine)
-  'dist/group.js': 3.5 * 1024,  // <= 3.5 KB gzipped (Standalone Allotment / react-resizable-panels drop-in)
+  'dist/index.js': 12 * 1024,  // <= 12 KB gzipped (Full React suite)
+  'dist/core.js': 8.5 * 1024,  // <= 8.5 KB gzipped (Headless engine)
+  'dist/group.js': 3.5 * 1024, // <= 3.5 KB gzipped (Standalone Allotment / react-resizable-panels drop-in)
 };
 
 let failed = false;

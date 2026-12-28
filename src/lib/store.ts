@@ -207,7 +207,8 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
       }
       if (enterId === id) enterId = null;
 
-      const fs = f[0], sn = snap && !f[2];
+      const fs = f[0], offSolo = !maxPane && lp.length === 1 && (fs[0].v >= ws.w || fs[0].v + fs[2].v <= 0 || fs[1].v >= ws.h || fs[1].v + fs[3].v <= 0);
+      const sn = (snap && !f[2]) || offSolo;
       const mv = !!(setS(fs[0], tx, sn) | setS(fs[1], ty, sn) | setS(fs[2], rw, sn) | setS(fs[3], rh, sn) | setS(fs[4], c, sn) | setS(fs[5], 1, sn));
       if (!mv) f[2] = false;
       // Expanding without drag: reflow immediately so no blank slab trails behind the sweep!
@@ -265,6 +266,7 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
     ph = p; held = id; kind = k; sx = cx = x; sy = cy = y; origI = liveI = items.indexOf(id); dropDrag(); setS(sp[1], m, true);
   };
   const clear = () => { ph = 0; held = null; kind = null; tabD = null; dropDrag(); setS(sp[1], 0, true); };
+  const unmax = () => { if (maximized) { maximized = null; frames.clear(); } };
 
   const land = (id: string) => {
     const cr = cardRect(), s = cardScaleFor(cW, cH), g = SPLIT_GAP * sp[0].v, q = g * 0.5 * s, pid = locate(tree, id)?.[0].id ?? id;
@@ -284,9 +286,20 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
 
   const rmItem = (id: string, whole = false, animateExit = false) => {
     const oldLeaf = locate(tree, id)?.[0];
+    const oldTabs = oldLeaf ? leafTabs(oldLeaf) : [];
+    const wasLastTab = !!oldLeaf && (whole || oldTabs.length <= 1);
+    const nextLeafId = oldLeaf && !wasLastTab ? (oldLeaf.id === id ? oldTabs.find((t) => t !== id)! : oldLeaf.id) : null;
+    const wasMax = !!oldLeaf && maximized === oldLeaf.id;
     tree = removePane(tree, id, whole);
-    if (animateExit && oldLeaf && !locate(tree, oldLeaf.id)) spawnExit(oldLeaf.id);
-    if (maximized && !locate(tree, maximized)) maximized = null;
+    if (oldLeaf && nextLeafId && nextLeafId !== oldLeaf.id) {
+      const f = frames.get(oldLeaf.id);
+      if (f) { frames.set(nextLeafId, f); frames.delete(oldLeaf.id); }
+      if (wasMax) maximized = nextLeafId;
+    } else if (wasLastTab && oldLeaf) {
+      if (animateExit) spawnExit(oldLeaf.id);
+      if (wasMax) unmax();
+    }
+    if (maximized && !locate(tree, maximized)) unmax();
     if (focused === id || !locate(tree, focused)) { focused = listOpenItems(tree)[0] ?? items[0] ?? ''; onFocusChange?.(focused); }
     onClose?.(id);
   };
@@ -333,8 +346,10 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
 
   const undo = () => {
     if (grab || !hist.length) return false;
+    const prevMax = maximized;
     clear();
     [tree, items, focused, maximized, cons] = hist.pop()!;
+    if (prevMax && !locate(tree, prevMax)) frames.clear();
     commit(!!calm, true); onFocusChange?.(focused);
     return true;
   };
@@ -345,11 +360,12 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
       const lf = loc[0];
       if (lf.tabs?.includes(id) && leafActive(lf) !== id) tree = setActiveTab(tree, id);
       if (cons[lf.id]?.visible === false) cons = { ...cons, [lf.id]: { ...cons[lf.id], visible: true } };
-      focused = id; sync(false); onFocusChange?.(id);
+      if (maximized && maximized !== lf.id) maximized = lf.id;
+      focused = id; commit(!!calm); onFocusChange?.(id);
       return;
     }
     if (!items.includes(id)) items = [...items, id];
-    save(); maximized = null; tree = createLeaf(id); focused = id; sync(true); persist(); onFocusChange?.(id);
+    save(); maximized = null; exits.clear(); frames.clear(); tree = createLeaf(id); focused = id; sync(true); persist(); onFocusChange?.(id);
   };
 
   sync(true, false);
@@ -358,15 +374,20 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
     getState: () => state,
     subscribe: (l) => (subs.add(l), () => subs.delete(l)),
     setRect(k, r) {
-      if (k === 'ws') { const ch = r!.w !== ws.w || r!.h !== ws.h; ws = r!; if (ch) sync(true); }
-      else if (k === 'sb') sb = r!;
-      else if (!ph) r ? rows.set(k, r) : rows.delete(k);
+      if (k === 'ws') {
+        if (!r || r.w <= 0 || r.h <= 0) return;
+        const ch = r.w !== ws.w || r.h !== ws.h;
+        ws = r;
+        if (ch) sync(true);
+      } else if (k === 'sb') {
+        if (r && r.w > 0 && r.h > 0) sb = r;
+      } else if (!ph) r ? rows.set(k, r) : rows.delete(k);
     },
     select,
     close(id) { if (canDrop(id)) { save(); rmItem(id, false, true); commit(!!calm, true); } },
     addPane(id, addOpts) {
       if (!items.includes(id)) items = [...items, id];
-      save(); maximized = null;
+      save(); unmax();
       const side = addOpts?.side ?? 'right', target = addOpts?.target === undefined ? (locate(tree, focused)?.[0].id ?? listPanes(tree)[0] ?? null) : addOpts.target;
       const base = hasItem(id) ? removePane(tree, id) : tree;
       tree = side === 'tab' && target ? addTabToPane(base, target, id) : insertPane(base, target, id, side);
@@ -392,7 +413,7 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
       tree = res.tree; applySnapped(res.snappedClosed); commit(!!calm, true);
     },
     dragExternal(id, x, y, r) {
-      maximized = null;
+      unmax();
       const dw = max(120, sb.w - 24);
       rowR = r ?? { x: x - dw / 2, y: y - 17, w: dw, h: 34 };
       initDrag('external', id, x, y, 3, 1);
@@ -430,7 +451,7 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
       if (ph === 1) {
         if (Math.hypot(x - sx, y - sy) < 4) return;
         if (tabD) { ph = 2; tree = setActiveTab(tree, held!); focused = held!; }
-        else { maximized = null; ph = kind === 'row' ? 2 : 3; }
+        else { unmax(); ph = kind === 'row' ? 2 : 3; }
       }
       if (tabD && ph === 2) {
         const [pid, oi, ci, tw, tb] = tabD, bx = ws.x + tb.x, by = ws.y + tb.y;
@@ -442,7 +463,7 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
           }
           cx = x; cy = y; sync(true); return;
         }
-        tabD = null; maximized = null; ph = 3; setS(sp[1], 1, true);
+        tabD = null; unmax(); ph = 3; setS(sp[1], 1, true);
       }
       const edge = sb.x + sb.w;
       if (ph !== 3 && x > edge - 8) { ph = 3; unsplit = false; sp[1].t = 1; }
@@ -488,6 +509,6 @@ export function createSplitController(opts: SplitControllerOptions): SplitContro
       return true;
     },
     step,
-    destroy() { if (raf) cancelAnimationFrame(raf); subs.clear(); },
+    destroy() { if (raf) { cancelAnimationFrame(raf); raf = 0; } },
   };
 }
