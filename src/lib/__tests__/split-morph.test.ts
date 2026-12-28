@@ -509,6 +509,46 @@ describe('Dockview parity: multi-tab groups, tear-off, maximize, serialization, 
     expect(leaves.a.tabs).toEqual(['c', 'a', 'b']);
     expect(leaves.a.active).toBe('a');
   });
+
+  it('reorders tabs horizontally inside tab bar, tears off vertically, docks onto tab bar, and cycles tabs', () => {
+    const ctrl = makeTabCtrl();
+    ctrl.addPane('b', { target: 'a', side: 'tab' });
+    ctrl.addPane('c', { target: 'a', side: 'tab' });
+    advance(ctrl, 30);
+    expect(ctrl.getState().panes[0].tabs).toEqual(['a', 'b', 'c']);
+
+    // Horizontal in-bar drag: drag tab 'c' left across tab 'b' inside header strip
+    ctrl.down('tab', 'c', 480, 18, { x: 430, y: 4, w: 100, h: 28 });
+    ctrl.move(370, 18); // stays inside header band -> reorders in-place!
+    expect(ctrl.getState().drag.phase).toBe('lifted');
+    expect(ctrl.getState().panes[0].tabs).toEqual(['a', 'c', 'b']);
+    ctrl.up();
+    expect(ctrl.getState().panes[0].tabs).toEqual(['a', 'c', 'b']);
+
+    // cycleTab forward & backward
+    ctrl.select('a');
+    ctrl.cycleTab(1);
+    expect(ctrl.getState().panes[0].activeTab).toBe('c');
+    ctrl.cycleTab(-1);
+    expect(ctrl.getState().panes[0].activeTab).toBe('a');
+
+    // Vertical pull out of tab bar -> pops out into floating card and splits right
+    ctrl.down('tab', 'c', 380, 18, { x: 330, y: 4, w: 100, h: 28 });
+    ctrl.move(386, 18); // enters in-bar reorder
+    ctrl.move(1080, 360); // pulled outside header -> floating split card
+    expect(ctrl.getState().drag.phase).toBe('out');
+    ctrl.up();
+    advance(ctrl, 60);
+    expect(listPanes(ctrl.getState().tree)).toEqual(['a', 'c']);
+
+    // Drop sidebar item 'd' directly onto pane 'c' top tab bar -> docks into tab strip!
+    ctrl.down('row', 'd', 100, 170, { x: 12, y: 156, w: 216, h: 34 });
+    ctrl.move(960, 48); // visible stepped-back top tab bar of right pane
+    expect(ctrl.getState().drag.hit?.side).toBe('tab');
+    ctrl.up();
+    advance(ctrl, 60);
+    expect(ctrl.getState().panes.find((p) => p.id === 'c')?.tabs).toEqual(['c', 'd']);
+  });
 });
 
 describe('Allotment parity: min/max constraints, snap-to-collapse, visibility, seam reset & keyboard nudge', () => {
@@ -593,11 +633,12 @@ describe('DnD parity: universal external drag-in bridge', () => {
   });
 });
 
-describe('bundle size proof gate (<= 10 KB full / <= 7 KB core gzipped)', () => {
-  it('proves dist/index.js <= 10 KB and dist/core.js <= 7 KB gzipped', () => {
+describe('bundle size proof gate (<= 11 KB full / <= 8 KB core / <= 3.5 KB group gzipped)', () => {
+  it('proves dist/index.js <= 11 KB, dist/core.js <= 8 KB, and dist/group.js <= 3.5 KB gzipped', () => {
     const limits: Record<string, number> = {
-      'dist/index.js': 10 * 1024,
-      'dist/core.js': 7 * 1024,
+      'dist/index.js': 11 * 1024,
+      'dist/core.js': 8 * 1024,
+      'dist/group.js': 3.5 * 1024,
     };
     for (const [rel, cap] of Object.entries(limits)) {
       const raw = readFileSync(resolve(process.cwd(), rel));

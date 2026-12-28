@@ -27,29 +27,46 @@ export const leafTabs = (l: SplitLeaf): string[] => (l.tabs?.length ? l.tabs : [
 export const leafActive = (l: SplitLeaf): string => l.active ?? l.tabs?.[0] ?? l.id;
 
 const inR = (r: Rect | undefined, x: number, y: number) => !!r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-const sumW = (ns: SplitNode[]) => ns.reduce((a, b) => a + b.w, 0);
+const sumW = (ns: SplitNode[]) => { let s = 0; for (let i = 0; i < ns.length; i++) s += ns[i].w; return s; };
 const cloneLeaf = (l: SplitLeaf): SplitLeaf => createLeaf(l.id, max(1e-3, l.w), l.tabs, l.active);
-const mapT = (t: SplitTree, fn: (n: SplitLeaf) => SplitTree): SplitTree =>
-  !t ? null : !isBranch(t) ? fn(t) : { dir: t.dir, w: t.w, kids: t.kids.map((c) => mapT(c, fn)).filter(Boolean) as SplitNode[] };
+const walkPath = (root: SplitNode, path: number[]) => {
+  let cur: SplitNode = root;
+  for (let p = 0; p < path.length; p++) cur = (cur as SplitBranch).kids[path[p]];
+  return cur as SplitBranch;
+};
+
+function mapT(t: SplitTree, fn: (n: SplitLeaf) => SplitTree): SplitTree {
+  if (!t) return null;
+  if (!isBranch(t)) return fn(t);
+  const kids: SplitNode[] = [];
+  for (let i = 0; i < t.kids.length; i++) { const c = mapT(t.kids[i], fn); if (c) kids.push(c); }
+  return { dir: t.dir, w: t.w, kids };
+}
 
 export function tidyTree(n: SplitTree): SplitTree {
   if (!n) return null;
   if (!isBranch(n)) return cloneLeaf(n);
   const flat: SplitNode[] = [];
-  for (const ch of n.kids) {
-    const c = tidyTree(ch);
+  for (let i = 0; i < n.kids.length; i++) {
+    const c = tidyTree(n.kids[i]);
     if (!c) continue;
-    if (isBranch(c) && c.dir === n.dir) { const s = sumW(c.kids); for (const g of c.kids) flat.push({ ...g, w: (g.w / s) * c.w }); }
-    else flat.push(c);
+    if (isBranch(c) && c.dir === n.dir) {
+      const s = sumW(c.kids);
+      for (let j = 0; j < c.kids.length; j++) flat.push({ ...c.kids[j], w: (c.kids[j].w / s) * c.w });
+    } else flat.push(c);
   }
   return !flat.length ? null : flat.length === 1 ? { ...flat[0], w: n.w } : { dir: n.dir, kids: flat, w: max(1e-3, n.w) };
 }
 
-export const listPanes = (t: SplitTree, out: string[] = []): string[] =>
-  (t && (isBranch(t) ? t.kids.forEach((c) => listPanes(c, out)) : out.push(t.id)), out);
+export const listPanes = (t: SplitTree, out: string[] = []): string[] => {
+  if (t) { if (!isBranch(t)) out.push(t.id); else for (const c of t.kids) listPanes(c, out); }
+  return out;
+};
 
-export const listOpenItems = (t: SplitTree, out: string[] = []): string[] =>
-  (t && (isBranch(t) ? t.kids.forEach((c) => listOpenItems(c, out)) : out.push(...leafTabs(t))), out);
+export const listOpenItems = (t: SplitTree, out: string[] = []): string[] => {
+  if (t) { if (!isBranch(t)) out.push(...leafTabs(t)); else for (const c of t.kids) listOpenItems(c, out); }
+  return out;
+};
 
 export function locate(t: SplitTree, id: string, p: SplitBranch | null = null, i = 0): [SplitLeaf, SplitBranch | null, number] | null {
   if (!t) return null;
@@ -67,12 +84,13 @@ export const removePane = (t: SplitTree, id: string, wholeLeaf = false): SplitTr
   tidyTree(
     mapT(t, (n) => {
       if (wholeLeaf && n.id === id) return null;
-      const tabs = leafTabs(n);
-      if (!tabs.includes(id)) return n;
+      const tabs = leafTabs(n), idx = tabs.indexOf(id);
+      if (idx < 0) return n;
+      if (tabs.length === 1) return null;
       const rest = tabs.filter((x) => x !== id);
-      if (!rest.length) return null;
-      if (rest.length === 1) return { id: rest[0], w: n.w };
-      return { id: n.id === id ? rest[0] : n.id, w: n.w, tabs: rest, active: leafActive(n) === id ? rest[min(tabs.indexOf(id), rest.length - 1)] : leafActive(n) };
+      return rest.length === 1
+        ? { id: rest[0], w: n.w }
+        : { id: n.id === id ? rest[0] : n.id, w: n.w, tabs: rest, active: leafActive(n) === id ? rest[min(idx, rest.length - 1)] : leafActive(n) };
     }),
   );
 
@@ -124,98 +142,143 @@ export function insertPane(tree: SplitTree, targetId: string | null, newId: stri
   return tidyTree(par ? ((par.kids[f![2]] = box), root) : box);
 }
 
-const isVis = (n: SplitNode, c?: Record<string, PaneConstraints>): boolean =>
-  !c ? true : isBranch(n) ? n.kids.some((k) => isVis(k, c)) : c[n.id]?.visible !== false;
+function isVis(n: SplitNode, c?: Record<string, PaneConstraints>): boolean {
+  if (!c) return true;
+  if (!isBranch(n)) return c[n.id]?.visible !== false;
+  for (let i = 0; i < n.kids.length; i++) if (isVis(n.kids[i], c)) return true;
+  return false;
+}
 
-const bound = (n: SplitNode, row: boolean, hi: boolean, c?: Record<string, PaneConstraints>): number => {
+function bound(n: SplitNode, row: boolean, hi: boolean, c?: Record<string, PaneConstraints>): number {
   if (!isBranch(n)) {
     const p = c?.[n.id];
     return hi ? (row ? (p?.maxW ?? Infinity) : (p?.maxH ?? Infinity)) : (row ? (p?.minW ?? 140) : (p?.minH ?? 100));
   }
-  const vis = n.kids.filter((k) => isVis(k, c));
-  if (!vis.length) return hi ? Infinity : 0;
-  return (n.dir === 'row') === row
-    ? vis.reduce((s, k) => s + bound(k, row, hi, c), 0)
-    : (hi ? min : max)(...vis.map((k) => bound(k, row, hi, c)));
-};
+  const same = (n.dir === 'row') === row;
+  let acc = same ? 0 : hi ? Infinity : 0, any = false;
+  for (let i = 0; i < n.kids.length; i++) {
+    const k = n.kids[i];
+    if (!isVis(k, c)) continue;
+    any = true;
+    const b = bound(k, row, hi, c);
+    acc = same ? acc + b : hi ? min(acc, b) : max(acc, b);
+  }
+  return any ? acc : hi ? Infinity : 0;
+}
 
 export function solveTree(tree: SplitTree, w: number, h: number, c?: Record<string, PaneConstraints>): SolvedLayout {
-  const rects: Record<string, Rect> = {}, seams: Seam[] = [], panes: string[] = [], leaves: Record<string, SplitLeaf> = {};
-  const walk = (n: SplitNode, x: number, y: number, nw: number, nh: number, path: number[]) => {
+  const rects: Record<string, Rect> = {}, seams: Seam[] = [], panes: string[] = [], leaves: Record<string, SplitLeaf> = {}, path: number[] = [];
+
+  function walk(n: SplitNode, x: number, y: number, nw: number, nh: number) {
     if (!isBranch(n)) {
-      if (c?.[n.id]?.visible === false) return;
+      if (c && c[n.id]?.visible === false) return;
       rects[n.id] = { x, y, w: nw, h: nh }; leaves[n.id] = n; panes.push(n.id);
       return;
     }
-    const vis = n.kids.map((k, i) => [k, i] as const).filter(([k]) => isVis(k, c));
-    if (!vis.length) return;
-    if (vis.length === 1) return walk(vis[0][0], x, y, nw, nh, [...path, vis[0][1]]);
-    const row = n.dir === 'row', tot = row ? nw : nh, sum = vis.reduce((a, [k]) => a + k.w, 0) || 1;
-    const fullSz = n.kids.map(() => 0), sz = vis.map(([k, i]) => (fullSz[i] = (tot * k.w) / sum));
-    const sa = row ? y : x, sb = sa + (row ? nh : nw), from = row ? x : y;
-    let at = from;
-    vis.forEach(([k, origI], idx) => {
-      const d = sz[idx], a = at; at += d;
-      if (idx < vis.length - 1) seams.push({ path, index: origI, dir: n.dir, pos: at, a: sa, b: sb, from, total: tot, sizes: fullSz });
-      walk(k, row ? a : x, row ? y : a, row ? d : nw, row ? nh : d, [...path, origI]);
-    });
-  };
-  if (tree && w > 0 && h > 0) walk(tree, 0, 0, w, h, []);
+    const ks = n.kids, len = ks.length, fullSz = new Array<number>(len);
+    let visN = 0, sum = 0, only = -1;
+    for (let i = 0; i < len; i++) {
+      const kw = !c || isVis(ks[i], c) ? ks[i].w : 0;
+      fullSz[i] = kw;
+      if (kw) { visN++; sum += kw; only = i; }
+    }
+    if (!visN) return;
+    if (visN === 1) { path.push(only); walk(ks[only], x, y, nw, nh); path.pop(); return; }
+    const row = n.dir === 'row', tot = row ? nw : nh, inv = tot / (sum || 1), sa = row ? y : x, sb = sa + (row ? nh : nw), from = row ? x : y;
+    let at = from, seen = 0, pSnap: number[] | null = null;
+    for (let i = 0; i < len; i++) {
+      const d = (fullSz[i] *= inv);
+      if (!d) continue;
+      const a = at; at += d; seen++;
+      if (seen < visN) seams.push({ path: pSnap ?? (pSnap = path.slice()), index: i, dir: n.dir, pos: at, a: sa, b: sb, from, total: tot, sizes: fullSz });
+      path.push(i);
+      walk(ks[i], row ? a : x, row ? y : a, row ? d : nw, row ? nh : d);
+      path.pop();
+    }
+  }
+  if (tree && w > 0 && h > 0) walk(tree, 0, 0, w, h);
   return { rects, seams, panes, leaves };
 }
 
 export const solveMiniMap = (tree: SplitTree, w: number, h: number, focusedId?: string, c?: Record<string, PaneConstraints>): MiniMapRect[] => {
-  const { leaves, rects } = solveTree(tree, w, h, c);
-  return Object.entries(rects).map(([id, r]) => ({
-    id, x: r.x + 0.5, y: r.y + 0.5, w: max(2, r.w - 1), h: max(2, r.h - 1),
-    focused: id === focusedId || !!leaves[id]?.tabs?.includes(focusedId ?? ''),
-  }));
+  const { leaves, rects, panes } = solveTree(tree, w, h, c);
+  return panes.map((id) => {
+    const r = rects[id];
+    return { id, x: r.x + 0.5, y: r.y + 0.5, w: max(2, r.w - 1), h: max(2, r.h - 1), focused: id === focusedId || !!leaves[id]?.tabs?.includes(focusedId ?? '') };
+  });
 };
 
+interface AimCache extends DropAim { _c?: Map<string, DropHit>; _origS?: string; _pDir?: Record<string, SplitDir>; _sib?: Set<string>; }
+
 export function createAim(tree: SplitTree, id: string, w: number, h: number, centerAction: CenterAction = 'swap', wholeLeaf = false, c?: Record<string, PaneConstraints>): DropAim {
-  const loc = locate(tree, id), inTree = !!loc, rest = inTree ? removePane(tree, id, wholeLeaf) : tree;
-  const lf = wholeLeaf ? loc?.[0] : undefined;
-  return {
+  const loc = locate(tree, id), inTree = !!loc, rest = inTree ? removePane(tree, id, wholeLeaf) : tree, lf = wholeLeaf ? loc?.[0] : undefined;
+  const _pDir: Record<string, SplitDir> = {};
+  const fillD = (n: SplitTree, d?: SplitDir) => {
+    if (!n) return;
+    if (!isBranch(n)) { if (d) _pDir[n.id] = d; }
+    else for (let i = 0; i < n.kids.length; i++) fillD(n.kids[i], n.dir);
+  };
+  fillD(rest);
+  const _sib = new Set<string>();
+  if (loc?.[1]) for (const k of loc[1].kids) if (!isBranch(k)) _sib.add(k.id);
+  const aim: AimCache = {
     w, h, id, inTree, orig: tree, rest, oL: solveTree(tree, w, h, c), rL: solveTree(rest, w, h, c), armed: false, centerAction,
     dragTabs: lf?.tabs && lf.tabs.length > 1 ? [...lf.tabs] : undefined,
     dragActive: lf?.tabs && lf.tabs.length > 1 ? leafActive(lf) : undefined,
+    _pDir, _sib,
   };
+  return aim;
 }
 
 const band = (u: number) => u < 0.28 || u > 0.72;
-const parOf = (t: SplitTree, id: string) => locate(t, id)?.[1];
 
 export function hitTestDropTarget(aim: DropAim, x: number, y: number, maxP = MAX_PANES): DropHit {
-  const { orig, rest, oL, rL, id: hid, inTree, w, h, centerAction, dragTabs, dragActive } = aim;
-  const home: DropHit = { home: true, tree: orig, side: null };
-  if (!rest) return home;
-  const { panes, rects } = rL, n = panes.length, ds = [x, w - x, y, h - y], edge = min(...ds);
-  if (edge >= 16) aim.armed = true;
+  const ac = aim as AimCache, rest = ac.rest;
+  if (!rest) return { home: true, tree: ac.orig, side: null };
+  const { panes, rects } = ac.rL, n = panes.length, w = ac.w, h = ac.h;
+  let edge = x, ei = 0;
+  if (w - x < edge) { edge = w - x; ei = 1; }
+  if (y < edge) { edge = y; ei = 2; }
+  if (h - y < edge) { edge = h - y; ei = 3; }
+  if (edge >= 16) ac.armed = true;
 
-  let side: DropSide | null = null, next: SplitTree = orig, targetId: string | undefined;
-  if (edge < 16 && aim.armed && n < maxP && n > 1) next = insertPane(rest, null, hid, (side = SIDES[ds.indexOf(edge)]));
-  else if (inTree && inR(oL.rects[hid], x, y)) return home;
-  else {
-    const cx = clamp(x, 0, w - 1), cy = clamp(y, 0, h - 1), tid = (targetId = panes.find((p) => inR(rects[p], cx, cy)) ?? panes[0]);
+  const edgeLim = ac.centerAction === 'tab' && ei === 2 ? 8 : 16;
+  let side: DropSide, targetId: string | undefined, key: string;
+  if (edge < edgeLim && ac.armed && n < maxP && n > 1) {
+    side = SIDES[ei]; key = `E:${ei}:${maxP}`;
+  } else if (ac.inTree && inR(ac.oL.rects[ac.id], x, y)) {
+    return { home: true, tree: ac.orig, side: null };
+  } else {
+    const cx = clamp(x, 0, w - 1), cy = clamp(y, 0, h - 1);
+    let tid = panes[0];
+    for (let i = 0; i < n; i++) if (inR(rects[panes[i]], cx, cy)) { tid = panes[i]; break; }
+    targetId = tid;
     const r = rects[tid], fx = (cx - r.x) / max(1, r.w), fy = (cy - r.y) / max(1, r.h);
-    const par = parOf(rest, tid), mid = abs(fx - 0.5) < 0.22 && abs(fy - 0.5) < 0.22;
-    const samePar = inTree && parOf(orig, hid) === parOf(orig, tid);
-    if (n >= maxP || (centerAction === 'tab' ? mid : n > 1 && mid && !samePar && (!inTree || inR(oL.rects[tid], x, y)))) {
-      if (centerAction === 'tab') {
-        next = dragTabs ? dragTabs.reduce<SplitTree>((acc, t) => addTabToPane(acc, tid, t), rest) : addTabToPane(rest, tid, hid);
-        if (dragActive) next = setActiveTab(next, dragActive);
-        side = 'tab';
-      } else {
-        next = swapPanes(inTree ? orig : rest, hid, tid);
-        side = 'center';
-      }
+    const mid = abs(fx - 0.5) < 0.22 && abs(fy - 0.5) < 0.22;
+    const isTab = ac.centerAction === 'tab', onBar = isTab && cy - r.y < 42 && fx > 0.12 && fx < 0.88;
+    if (n >= maxP || (isTab ? (mid || onBar) : n > 1 && mid && !ac._sib?.has(tid) && (!ac.inTree || inR(ac.oL.rects[tid], x, y)))) {
+      side = isTab ? 'tab' : 'center';
     } else {
-      const lr = par?.dir === 'col' ? band(fx) : !band(fy);
-      next = insertPane(rest, tid, hid, (side = SIDES[lr ? +(fx >= 0.5) : 2 + +(fy >= 0.5)]));
+      side = SIDES[(ac._pDir?.[tid] === 'col' ? band(fx) : !band(fy)) ? +(fx >= 0.5) : 2 + +(fy >= 0.5)];
     }
+    key = `${tid}:${side}:${maxP}`;
   }
-  if (dragTabs && side && side !== 'tab' && side !== 'center') next = mapT(next, (nd) => (nd.id === hid ? createLeaf(hid, nd.w, dragTabs, dragActive) : nd));
-  return inTree && shape(next) === shape(orig) ? home : { home: false, tree: next, side, targetId };
+  const cache = ac._c ?? (ac._c = new Map()), cached = cache.get(key);
+  if (cached) return cached;
+
+  const { id: hid, dragTabs, dragActive } = ac;
+  let next: SplitTree = key[0] === 'E'
+    ? insertPane(rest, null, hid, side)
+    : side === 'tab'
+      ? (dragTabs ? dragTabs.reduce<SplitTree>((a, t) => addTabToPane(a, targetId!, t), rest) : addTabToPane(rest, targetId!, hid))
+      : side === 'center'
+        ? swapPanes(ac.inTree ? ac.orig : rest, hid, targetId!)
+        : insertPane(rest, targetId!, hid, side);
+  if (side === 'tab' && dragActive) next = setActiveTab(next, dragActive);
+  if (dragTabs && side !== 'tab' && side !== 'center') next = mapT(next, (nd) => (nd.id === hid ? createLeaf(hid, nd.w, dragTabs, dragActive) : nd));
+  const hit: DropHit = ac.inTree && shape(next) === (ac._origS ?? (ac._origS = shape(ac.orig))) ? { home: true, tree: ac.orig, side: null } : { home: false, tree: next, side, targetId };
+  cache.set(key, hit);
+  return hit;
 }
 
 export interface ResizeResult { tree: SplitTree; snappedClosed?: string[]; }
@@ -233,11 +296,9 @@ export function resizeDividerWithSnap(tree: SplitTree, layout: SolvedLayout, sea
   const v0 = layout.seams[seamIndex];
   if (!tree || !v0) return { tree };
   const next = tidyTree(tree)!, snappedClosed: string[] = [];
-
   for (const v of layout.seams) {
     if (v.dir !== v0.dir || abs(v.pos - v0.pos) >= 2) continue;
-    const cur = v.path.reduce<SplitNode>((n, i) => (n as SplitBranch).kids[i], next) as SplitBranch;
-    const [na, nb, j] = seamPair(cur, v);
+    const br = walkPath(next, v.path), [na, nb, j] = seamPair(br, v);
     if (!na || !nb) continue;
     const row = v.dir === 'row', s0 = v.sizes[v.index], pair = s0 + v.sizes[j];
     const minA = min(bound(na, row, false, c), pair * 0.45), minB = min(bound(nb, row, false, c), pair * 0.45);
@@ -246,7 +307,7 @@ export function resizeDividerWithSnap(tree: SplitTree, layout: SolvedLayout, sea
     if (!isBranch(na) && c?.[na.id]?.snap && rawA < minA * 0.5) { snappedClosed.push(na.id); continue; }
     if (!isBranch(nb) && c?.[nb.id]?.snap && pair - rawA < minB * 0.5) { snappedClosed.push(nb.id); continue; }
     if (!fine) for (let k = 0; k < 3; k++) { const s = v.from + v.total * (k ? k / 3 : 0.5); if (abs(s - pos) < (k ? 4 : 6)) { pos = s; break; } }
-    cur.kids.forEach((kid, idx) => { if (v.sizes[idx] > 0) kid.w = v.sizes[idx]; });
+    for (let idx = 0; idx < br.kids.length; idx++) if (v.sizes[idx] > 0) br.kids[idx].w = v.sizes[idx];
     const lo = max(minA, pair - bound(nb, row, true, c)), hi = min(pair - minB, bound(na, row, true, c));
     const a = clamp(s0 + pos - v.pos, min(lo, hi), max(lo, hi));
     na.w = max(1e-3, a); nb.w = max(1e-3, pair - a);
@@ -257,8 +318,7 @@ export function resizeDividerWithSnap(tree: SplitTree, layout: SolvedLayout, sea
 export function resetDivider(tree: SplitTree, layout: SolvedLayout, seamIndex: number): SplitTree {
   const v = layout.seams[seamIndex];
   if (!tree || !v) return tree;
-  const next = tidyTree(tree)!, cur = v.path.reduce<SplitNode>((n, i) => (n as SplitBranch).kids[i], next) as SplitBranch;
-  const [na, nb] = seamPair(cur, v);
+  const next = tidyTree(tree)!, [na, nb] = seamPair(walkPath(next, v.path), v);
   if (na && nb) na.w = nb.w = (na.w + nb.w) / 2;
   return next;
 }

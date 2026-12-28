@@ -10,6 +10,7 @@ mkdirSync(distDir, { recursive: true });
 for (const [name, entry] of [
   ['index', 'src/lib/index.ts'],
   ['core', 'src/lib/core.ts'],
+  ['group', 'src/lib/group.tsx'],
 ]) {
   const res = await build({
     entryPoints: [resolve(process.cwd(), entry)],
@@ -25,7 +26,7 @@ for (const [name, entry] of [
   const min = await minify(res.outputFiles[0].text, {
     module: true,
     toplevel: true,
-    compress: { passes: 5, ecma: 2020, pure_getters: true, unsafe_arrows: true, unsafe_methods: true, unsafe_comps: true },
+    compress: { passes: 6, ecma: 2020, pure_getters: true, unsafe_arrows: true, unsafe_methods: true, unsafe_comps: true, unsafe_math: true, unsafe_undefined: true, hoist_funs: true, keep_fargs: false },
     mangle: { module: true, toplevel: true },
   });
   writeFileSync(resolve(distDir, `${name}.js`), min.code ?? res.outputFiles[0].text);

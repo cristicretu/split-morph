@@ -1,113 +1,45 @@
 import {
-  Children,
   createContext,
   createElement as h,
-  isValidElement,
+  memo,
   useContext,
   useEffect,
   useRef,
-  useState,
   useSyncExternalStore,
   type CSSProperties,
   type DragEvent as RDragEvent,
-  type KeyboardEvent as RKeyboardEvent,
   type PointerEvent as RPointerEvent,
-  type ReactElement,
   type ReactNode,
 } from 'react';
+import { box, ink, onDown, rectOf, renderSeams, SplitGroup, SplitPanel, tr, useBox, winBind, type SplitGroupProps, type SplitPanelProps } from './group';
 import { max } from './springs';
 import { createSplitController, type SplitController } from './store';
-import { createBranch, createLeaf, resetDivider, resizeDividerWithSnap, solveMiniMap, solveTree } from './tree';
-import type {
-  DropHit,
-  PaneConstraints,
-  PaneRenderState,
-  Rect,
-  Seam,
-  SplitControllerOptions,
-  SplitDir,
-  SplitTree,
-  SplitWorkspaceState,
-} from './types';
+import { solveMiniMap } from './tree';
+import type { DropHit, PaneRenderState, Rect, SplitControllerOptions, SplitTree, SplitWorkspaceState } from './types';
+
+export { SplitGroup, SplitPanel, type SplitGroupProps, type SplitPanelProps };
 
 const Ctx = createContext<SplitController | null>(null);
-const ink = (a: number) => `rgba(0,0,0,${a})`;
-const tr = (x: number, y: number, s?: number) => `translate3d(${x}px,${y}px,0)${s !== undefined ? ` scale(${s})` : ''}`;
-const rectOf = (el: HTMLElement): Rect => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+const MIME = 'text/split-morph';
+const TOUCH_NONE: CSSProperties = { touchAction: 'none' };
 const useCtrl = (c?: SplitController) => c ?? useContext(Ctx)!;
 const active = (p: string) => p !== 'idle' && p !== 'press';
-const box = (r: Rect, extra?: CSSProperties, s?: number, fixed?: boolean): CSSProperties => ({
-  position: fixed ? 'fixed' : 'absolute', left: 0, top: 0, width: r.w, height: r.h, transform: tr(r.x, r.y, s), transformOrigin: '0 0', overflow: 'hidden', ...extra,
-});
 const sh = (k: number, ba = 0.08) => `0 ${14 * k}px ${34 * k}px ${ink(0.18 * k)},0 0 0 1px ${ink(ba)}`;
 const card = (r: Rect, rad: number, shadow: string | undefined, z: number, s?: number, fixed?: boolean) =>
   box(r, { borderRadius: rad, boxShadow: shadow, zIndex: z, background: '#fff', pointerEvents: fixed ? 'none' : undefined }, s, fixed);
-const onDown = (fn: (x: number, y: number, e: RPointerEvent<HTMLDivElement>) => void) =>
-  (e: RPointerEvent<HTMLDivElement>) => { if (!e.button) fn(e.clientX, e.clientY, e); };
-const TOUCH_NONE: CSSProperties = { touchAction: 'none' };
-
-function useBox(cb: (r: Rect) => void) {
-  const ref = useRef<HTMLDivElement | null>(null), cbRef = useRef(cb);
-  cbRef.current = cb;
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const upd = () => cbRef.current(rectOf(el)), ro = new ResizeObserver(upd);
-    upd(); ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return ref;
-}
-
-function renderSeams(
-  seams: Seam[],
-  activeIdx: number,
-  onStart: (i: number, x: number, y: number) => void,
-  onReset: (i: number) => void,
-  onNudge: (i: number, delta: number) => void,
-) {
-  return seams.map((sm, i) => {
-    const row = sm.dir === 'row', len = sm.b - sm.a, pct = Math.round(((sm.pos - sm.from) / max(1, sm.total)) * 100);
-    return h(
-      'div',
-      {
-        key: i,
-        role: 'separator',
-        tabIndex: 0,
-        'aria-orientation': row ? 'vertical' : 'horizontal',
-        'aria-valuenow': pct,
-        'aria-valuemin': 0,
-        'aria-valuemax': 100,
-        'data-sm-seam': i,
-        onPointerDown: onDown((x, y) => onStart(i, x, y)),
-        onDoubleClick: () => onReset(i),
-        onKeyDown: (e: RKeyboardEvent<HTMLDivElement>) => {
-          const step = e.shiftKey ? 8 : 28;
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onReset(i); }
-          else if (row && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); onNudge(i, e.key === 'ArrowRight' ? step : -step); }
-          else if (!row && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); onNudge(i, e.key === 'ArrowDown' ? step : -step); }
-        },
-        style: box({ x: row ? sm.pos - 4 : sm.a, y: row ? sm.a : sm.pos - 4, w: row ? 9 : len, h: row ? len : 9 }, { cursor: row ? 'col-resize' : 'row-resize', zIndex: 20 - sm.path.length, touchAction: 'none', outline: 'none' }),
-      },
-      h('div', { style: { position: 'absolute', inset: row ? '0 4px' : '4px 0', background: ink(activeIdx === i ? 0.35 : 0.08) } }),
-    );
-  });
-}
 
 export function useSplitWorkspace(options: SplitControllerOptions): SplitController {
   const ref = useRef<SplitController | null>(null);
   const ctrl = (ref.current ??= createSplitController(options));
   useEffect(() => {
-    const on = (e: Event) => {
+    const off = winBind('pointermove pointerup pointercancel keydown', (e) => {
       if (e.type[7] === 'm') ctrl.move((e as PointerEvent).clientX, (e as PointerEvent).clientY, (e as PointerEvent).altKey);
       else if (e.type[0] === 'k') {
         const k = e as KeyboardEvent;
         if ((k.key === 'Escape' && ctrl.cancel()) || ((k.metaKey || k.ctrlKey) && !k.shiftKey && /^z$/i.test(k.key) && !/INPUT|TEXTAREA/.test((k.target as HTMLElement)?.tagName!) && ctrl.undo())) k.preventDefault();
       } else ctrl.up();
-    };
-    const bind = (m: 'addEventListener' | 'removeEventListener') => 'pointermove pointerup pointercancel keydown'.split(' ').forEach((k) => window[m](k, on));
-    bind('addEventListener');
-    return () => { bind('removeEventListener'); ctrl.destroy(); };
+    });
+    return () => { off(); ctrl.destroy(); };
   }, [ctrl]);
   return ctrl;
 }
@@ -116,6 +48,16 @@ export const useSplitState = (c?: SplitController): SplitWorkspaceState => {
   const ctrl = useCtrl(c);
   return useSyncExternalStore(ctrl.subscribe, ctrl.getState, ctrl.getState);
 };
+
+export function useSplitSelector<T>(selector: (s: SplitWorkspaceState) => T, c?: SplitController): T {
+  const ctrl = useCtrl(c), sel = useRef(selector), prev = useRef<T | undefined>(undefined), init = useRef(false);
+  sel.current = selector;
+  const get = () => {
+    const next = sel.current(ctrl.getState());
+    return init.current && Object.is(prev.current, next) ? (prev.current as T) : ((init.current = true), (prev.current = next));
+  };
+  return useSyncExternalStore(ctrl.subscribe, get, get);
+}
 
 export interface PaneHandleProps {
   onPointerDown: (e: RPointerEvent<HTMLDivElement>) => void;
@@ -141,30 +83,27 @@ export function SplitWorkspace({ controller: ctrl, className, style, children, r
   const s = useSplitState(ctrl), { drag: d } = s;
   const wsRef = useBox((r) => ctrl.setRect('ws', r)), extId = useRef<string | null>(null);
   const fl = active(d.phase), m = d.morph, tabHover = d.hit?.side === 'tab';
-
   const resolveExt = (e: RDragEvent<HTMLDivElement>) =>
-    getExternalId ? getExternalId(e) : e.dataTransfer.getData('text/split-morph') || e.dataTransfer.getData('text/plain') || null;
+    getExternalId ? getExternalId(e) : e.dataTransfer.getData(MIME) || e.dataTransfer.getData('text/plain') || null;
 
   const onDragOver = (e: RDragEvent<HTMLDivElement>) => {
-    const id = extId.current ?? resolveExt(e) ?? (e.dataTransfer.types.includes('text/split-morph') ? '__ext__' : null);
+    const id = extId.current ?? resolveExt(e) ?? (e.dataTransfer.types.includes(MIME) ? '__ext__' : null);
     if (!id) return;
     e.preventDefault();
     if (!extId.current) { extId.current = id; ctrl.dragExternal(id, e.clientX, e.clientY); }
     else ctrl.move(e.clientX, e.clientY, e.altKey);
   };
-
   const onDragLeave = (e: RDragEvent<HTMLDivElement>) => {
     if (extId.current && !e.currentTarget.contains(e.relatedTarget as Node | null)) { extId.current = null; ctrl.cancel(); }
   };
-
   const onDrop = (e: RDragEvent<HTMLDivElement>) => {
     if (!extId.current) return;
     e.preventDefault();
-    const realId = resolveExt(e), curHit = ctrl.getState().drag.hit;
-    if (onExternalDrop) { extId.current = null; ctrl.cancel(); onExternalDrop(e, curHit); return; }
-    if (realId && extId.current === '__ext__') { ctrl.cancel(); ctrl.addPane(realId, { target: curHit?.targetId ?? null, side: curHit?.side ?? 'right' }); }
-    else ctrl.up();
+    const realId = resolveExt(e), curHit = ctrl.getState().drag.hit, prev = extId.current;
     extId.current = null;
+    if (onExternalDrop) { ctrl.cancel(); onExternalDrop(e, curHit); return; }
+    if (realId && prev === '__ext__') { ctrl.cancel(); ctrl.addPane(realId, { target: curHit?.targetId ?? null, side: curHit?.side ?? 'right' }); }
+    else ctrl.up();
   };
 
   return h(
@@ -188,13 +127,13 @@ export function SplitWorkspace({ controller: ctrl, className, style, children, r
             renderPane(
               p,
               { onPointerDown: onDown((x, y) => ctrl.down('pane', p.id, x, y)), style: TOUCH_NONE },
-              { tabHandleProps: (tabId: string) => ({ onPointerDown: onDown((x, y, e) => { e.stopPropagation(); ctrl.down('tab', tabId, x, y); }), style: TOUCH_NONE }) },
+              { tabHandleProps: (tabId: string) => ({ onPointerDown: onDown((x, y, e) => { e.stopPropagation(); ctrl.down('tab', tabId, x, y, rectOf(e.currentTarget)); }), style: TOUCH_NONE }) },
             ),
           ),
         ),
         renderSeams(s.seams, s.activeSeam, (i, x, y) => ctrl.down('seam', i, x, y), ctrl.resetSeam, ctrl.nudgeSeam),
       ),
-      fl && renderMorphCard && d.id !== '__ext__' && h(
+      fl && renderMorphCard && d.id !== '__ext__' && !(d.kind === 'tab' && d.phase === 'lifted' && !d.unsplit) && h(
         'div',
         { 'data-sm-card': '', style: card(d.cardRect, 8 + 4 * m, sh(0.45 + 0.55 * m, 0.08 + 0.04 * m), 9999, undefined, true) },
         renderMorphCard(d.id!, s),
@@ -209,8 +148,12 @@ export const SplitSidebar = ({ className, style, children }: { className?: strin
 };
 
 export function SplitSidebarRow({ id, className, style, children }: { id: string; className?: string; style?: CSSProperties; children: ReactNode }) {
-  const ctrl = useCtrl(), s = useSplitState(ctrl), { drag: d } = s;
-  const held = d.id === id && active(d.phase), dy = s.rowShift[id] || 0;
+  const ctrl = useCtrl();
+  const v = useSplitSelector((s) => {
+    const d = s.drag, hm = d.id === id && active(d.phase) ? (d.phase === 'out' ? 2 : 1) : 0;
+    return (Math.round(s.rowShift[id] || 0) + 50000) * 8 + hm + (d.phase === 'lifted' ? 4 : 0);
+  }, ctrl);
+  const dy = Math.floor(v / 8) - 50000, hm = v & 3;
   return h(
     'div',
     {
@@ -218,7 +161,7 @@ export function SplitSidebarRow({ id, className, style, children }: { id: string
       'data-sm-row': id,
       className,
       onPointerDown: onDown((x, y, e) => ctrl.down('row', id, x, y, rectOf(e.currentTarget))),
-      style: { opacity: held ? (d.phase === 'out' ? 0.34 : 0) : 1, transform: dy ? tr(0, dy) : undefined, transition: d.phase === 'lifted' ? '.18s' : undefined, touchAction: 'none', ...style },
+      style: { opacity: hm === 2 ? 0.34 : hm ? 0 : 1, transform: dy ? tr(0, dy) : undefined, transition: v & 4 ? '.18s' : undefined, touchAction: 'none', ...style },
     },
     children,
   );
@@ -233,100 +176,11 @@ export function SplitPane({ pane: p, gap = 0, focused = false, children }: { pan
   );
 }
 
-export function SplitMiniMap({ tree, focusedId, width = 20, height = 14, className, style }: { tree: SplitTree; focusedId?: string; width?: number; height?: number; className?: string; style?: CSSProperties }) {
+export const SplitMiniMap = memo(function SplitMiniMap({ tree, focusedId, width = 20, height = 14, className, style }: { tree: SplitTree; focusedId?: string; width?: number; height?: number; className?: string; style?: CSSProperties }) {
   const rs = solveMiniMap(tree, width, height, focusedId);
   return rs.length < 2 ? null : h(
     'svg',
     { width, height, className, style },
     rs.map((r) => h('rect', { key: r.id, x: r.x, y: r.y, width: r.w, height: r.h, rx: 1.5, fill: ink(r.focused ? 0.78 : 0.22) })),
   );
-}
-
-export interface SplitPanelProps {
-  id?: string;
-  defaultSize?: number;
-  minSize?: number;
-  maxSize?: number;
-  snap?: boolean;
-  visible?: boolean;
-  className?: string;
-  style?: CSSProperties;
-  children?: ReactNode;
-}
-
-export const SplitPanel = ({ children }: SplitPanelProps) => h('div', null, children);
-
-export interface SplitGroupProps {
-  direction?: SplitDir | 'horizontal' | 'vertical';
-  className?: string;
-  style?: CSSProperties;
-  onResize?: (sizes: Record<string, number>) => void;
-  onSnapChange?: (id: string, visible: boolean) => void;
-  children: ReactNode;
-}
-
-export function SplitGroup({ direction = 'row', className, style, onResize, onSnapChange, children }: SplitGroupProps) {
-  const dir: SplitDir = direction === 'col' || direction === 'vertical' ? 'col' : 'row';
-  const panels = Children.toArray(children).filter((c): c is ReactElement<SplitPanelProps> => isValidElement(c));
-  const ids = panels.map((p, i) => p.props.id ?? `p${i}`), sig = ids.join('|');
-  const build = (): SplitTree => panels.length === 1 ? createLeaf(ids[0], panels[0].props.defaultSize ?? 1) : createBranch(dir, panels.map((p, i) => createLeaf(ids[i], p.props.defaultSize ?? 1)));
-
-  const [tree, setTree] = useState<SplitTree>(build);
-  const [sz, setSz] = useState({ w: 0, h: 0 });
-  const [snapped, setSnapped] = useState<Record<string, boolean>>({});
-  const [activeIdx, setActiveIdx] = useState(-1);
-  const grab = useRef<{ tree: SplitTree; lay: ReturnType<typeof solveTree>; i: number; start: number } | null>(null);
-
-  useEffect(() => { setTree(build()); setSnapped({}); }, [sig, dir]);
-  const ref = useBox((r) => setSz((p) => (p.w === r.w && p.h === r.h ? p : { w: r.w, h: r.h })));
-
-  const cons: Record<string, PaneConstraints> = {};
-  panels.forEach((p, i) => {
-    const id = ids[i], pr = p.props;
-    cons[id] = { minW: dir === 'row' ? pr.minSize : undefined, minH: dir === 'col' ? pr.minSize : undefined, maxW: dir === 'row' ? pr.maxSize : undefined, maxH: dir === 'col' ? pr.maxSize : undefined, snap: pr.snap, visible: pr.visible !== false && !snapped[id] };
-  });
-
-  const lay = solveTree(tree, sz.w || 1, sz.h || 1, cons);
-  const live = useRef({ dir, cons, sz, onResize, onSnapChange });
-  live.current = { dir, cons, sz, onResize, onSnapChange };
-
-  useEffect(() => {
-    const on = (e: Event) => {
-      const g = grab.current;
-      if (!g) return;
-      if (e.type[7] !== 'm') { grab.current = null; setActiveIdx(-1); return; }
-      const { dir: d, cons: c, sz: s, onResize: onR, onSnapChange: onS } = live.current;
-      const pe = e as PointerEvent, res = resizeDividerWithSnap(g.tree, g.lay, g.i, (d === 'row' ? pe.clientX : pe.clientY) - g.start, pe.altKey, c);
-      setTree(res.tree);
-      if (res.snappedClosed) {
-        setSnapped((p) => { const n = { ...p }; res.snappedClosed!.forEach((id) => (n[id] = true)); return n; });
-        res.snappedClosed.forEach((id) => onS?.(id, false));
-        grab.current = null; setActiveIdx(-1);
-      }
-      if (onR) {
-        const nl = solveTree(res.tree, s.w || 1, s.h || 1, c), out: Record<string, number> = {};
-        nl.panes.forEach((id) => (out[id] = d === 'row' ? nl.rects[id].w : nl.rects[id].h));
-        onR(out);
-      }
-    };
-    const bind = (m: 'addEventListener' | 'removeEventListener') => 'pointermove pointerup pointercancel'.split(' ').forEach((k) => window[m](k, on));
-    bind('addEventListener');
-    return () => bind('removeEventListener');
-  }, []);
-
-  return h(
-    'div',
-    { ref, className, style: { position: 'relative', overflow: 'hidden', userSelect: activeIdx >= 0 ? 'none' : undefined, ...style } },
-    panels.map((p, i) => {
-      const id = ids[i], r = lay.rects[id];
-      return r ? h('div', { key: id, 'data-sm-panel': id, className: p.props.className, style: box(r, p.props.style) }, p.props.children) : null;
-    }),
-    renderSeams(
-      lay.seams,
-      activeIdx,
-      (i, x, y) => { grab.current = { tree, lay, i, start: dir === 'row' ? x : y }; setActiveIdx(i); },
-      (i) => setTree((t) => resetDivider(t, lay, i)),
-      (i, d) => setTree((t) => resizeDividerWithSnap(t, lay, i, d, true, cons).tree),
-    ),
-  );
-}
+});

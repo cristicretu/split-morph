@@ -6,6 +6,7 @@ export {
   SplitSidebar,
   SplitSidebarRow,
   SplitWorkspace,
+  useSplitSelector,
   useSplitState,
   useSplitWorkspace,
   type PaneHandleProps,
