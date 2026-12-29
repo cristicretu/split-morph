@@ -1,4 +1,4 @@
-export type ItemKind = 'code' | 'doc' | 'diff' | 'log' | 'sql';
+export type ItemKind = 'code' | 'doc' | 'diff' | 'log' | 'sql' | 'pdf';
 
 export interface WorkspaceItem {
   id: string;
@@ -9,6 +9,7 @@ export interface WorkspaceItem {
 
 export const ITEMS: WorkspaceItem[] = [
   { id: 'proration', title: 'proration.ts', folder: 'src/billing', kind: 'code' },
+  { id: 'spec-pdf', title: 'invoice-spec.pdf', folder: 'docs', kind: 'pdf' },
   { id: 'release', title: 'release-notes.md', folder: 'docs', kind: 'doc' },
   { id: 'diff', title: 'invoice.diff', folder: 'src/billing', kind: 'diff' },
   { id: 'server', title: 'dev-server.log', folder: 'logs', kind: 'log' },

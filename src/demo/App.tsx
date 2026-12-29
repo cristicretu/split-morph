@@ -27,6 +27,7 @@ import {
   type ItemKind,
   type WorkspaceItem,
 } from './data';
+import { PdfViewer } from './PdfViewer';
 
 const BASE_ITEMS = Object.fromEntries(ALL_ITEMS.map((item) => [item.id, item])) as Record<string, WorkspaceItem>;
 
@@ -36,6 +37,14 @@ function getItem(id: string): WorkspaceItem {
 }
 
 function FileIcon({ kind, className }: { kind: ItemKind; className?: string }) {
+  if (kind === 'pdf') {
+    return (
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
+        <path d="M4 2.5h5.5L12.5 5.5v8H4v-11z" strokeLinejoin="round" />
+        <path d="M9.2 2.5v3.2h3.3M5.8 9.2h4.4M5.8 11.4h2.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
   if (kind === 'doc') {
     return (
       <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
@@ -84,127 +93,143 @@ const PaneBody = memo(function PaneBody({
   noteText?: string;
   onNoteChange?: (id: string, value: string) => void;
 }) {
+  if (id === 'spec-pdf') return <PdfViewer />;
+
   if (!BASE_ITEMS[id]) {
     return (
-      <textarea
-        className="note-editor"
-        placeholder="Write notes..."
-        value={noteText ?? ''}
-        onChange={(e) => onNoteChange?.(id, e.target.value)}
-        spellCheck={false}
-      />
+      <div className="pane-body" data-sm-scroll="">
+        <textarea
+          className="note-editor"
+          placeholder="Write notes..."
+          value={noteText ?? ''}
+          onChange={(e) => onNoteChange?.(id, e.target.value)}
+          spellCheck={false}
+        />
+      </div>
     );
   }
 
   if (id === 'proration') {
     return (
-      <div className="code-block">
-        {CODE_LINES.map((line) => (
-          <div className="code-line" key={line.n}>
-            <span className="line-no">{line.n}</span>
-            <span>
-              {line.tokens.map(([txt, cls], idx) => (
-                <span key={idx} className={cls ? `tok-${cls}` : undefined}>
-                  {txt}
-                </span>
-              ))}
-            </span>
-          </div>
-        ))}
+      <div className="pane-body" data-sm-scroll="">
+        <div className="code-block">
+          {CODE_LINES.map((line) => (
+            <div className="code-line" key={line.n}>
+              <span className="line-no">{line.n}</span>
+              <span>
+                {line.tokens.map(([txt, cls], idx) => (
+                  <span key={idx} className={cls ? `tok-${cls}` : undefined}>
+                    {txt}
+                  </span>
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
 
   if (id === 'release') {
     return (
-      <div className="doc-view">
-        <h1>Q3 Billing Rollout</h1>
-        <p className="doc-meta">Updated Tuesday · Owner: Hannah Park</p>
-        <p>
-          Mid-cycle plan upgrades now prorate down to the minute and apply half-even rounding on invoice tax lines so
-          credit notes reconcile cleanly with monthly exports.
-        </p>
-        <h2>Pre-flight checklist</h2>
-        <ul className="doc-list">
-          <li>
-            <span className="check-box done">
-              <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M2 5.2L4.2 7.4L8.2 2.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-            <span>Backfill seat_limit column across active organizations</span>
-          </li>
-          <li>
-            <span className="check-box done">
-              <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M2 5.2L4.2 7.4L8.2 2.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-            <span>Verify banker rounding against 1,400 historical invoices</span>
-          </li>
-          <li>
-            <span className="check-box" />
-            <span>Enable webhook retry backoff for 429 partner responses</span>
-          </li>
-          <li>
-            <span className="check-box" />
-            <span>Roll out to 10% of staging workspaces before Friday cutover</span>
-          </li>
-        </ul>
+      <div className="pane-body" data-sm-scroll="">
+        <div className="doc-view">
+          <h1>Q3 Billing Rollout</h1>
+          <p className="doc-meta">Updated Tuesday · Owner: Hannah Park</p>
+          <p>
+            Mid-cycle plan upgrades now prorate down to the minute and apply half-even rounding on invoice tax lines so
+            credit notes reconcile cleanly with monthly exports.
+          </p>
+          <h2>Pre-flight checklist</h2>
+          <ul className="doc-list">
+            <li>
+              <span className="check-box done">
+                <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M2 5.2L4.2 7.4L8.2 2.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+              <span>Backfill seat_limit column across active organizations</span>
+            </li>
+            <li>
+              <span className="check-box done">
+                <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M2 5.2L4.2 7.4L8.2 2.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+              <span>Verify banker rounding against 1,400 historical invoices</span>
+            </li>
+            <li>
+              <span className="check-box" />
+              <span>Enable webhook retry backoff for 429 partner responses</span>
+            </li>
+            <li>
+              <span className="check-box" />
+              <span>Roll out to 10% of staging workspaces before Friday cutover</span>
+            </li>
+          </ul>
+        </div>
       </div>
     );
   }
 
   if (id === 'diff') {
     return (
-      <div className="diff-block">
-        {DIFF_LINES.map((row, idx) => (
-          <div key={idx} className={`diff-row ${row.sign === '+' ? 'add' : row.sign === '-' ? 'del' : ''}`}>
-            <span className="diff-num">{row.oldN}</span>
-            <span className="diff-num">{row.newN}</span>
-            <span className="diff-sign">{row.sign}</span>
-            <span>{row.text}</span>
-          </div>
-        ))}
+      <div className="pane-body" data-sm-scroll="">
+        <div className="diff-block">
+          {DIFF_LINES.map((row, idx) => (
+            <div key={idx} className={`diff-row ${row.sign === '+' ? 'add' : row.sign === '-' ? 'del' : ''}`}>
+              <span className="diff-num">{row.oldN}</span>
+              <span className="diff-num">{row.newN}</span>
+              <span className="diff-sign">{row.sign}</span>
+              <span>{row.text}</span>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
 
   if (id === 'server') {
     return (
-      <div className="log-block">
-        {LOG_LINES.map((row, idx) => (
-          <div className="log-row" key={idx}>
-            <span className="log-time">{row.time}</span>
-            <span className={`log-${row.level}`}>{row.msg}</span>
-          </div>
-        ))}
+      <div className="pane-body" data-sm-scroll="">
+        <div className="log-block">
+          {LOG_LINES.map((row, idx) => (
+            <div className="log-row" key={idx}>
+              <span className="log-time">{row.time}</span>
+              <span className={`log-${row.level}`}>{row.msg}</span>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
 
   const lines = id === 'webhook' ? WEBHOOK_LINES : SQL_LINES;
   return (
-    <div className="code-block">
-      {lines.map((row) => (
-        <div className="code-line" key={row.n}>
-          <span className="line-no">{row.n}</span>
-          <span className={row.kind ? `tok-${row.kind}` : undefined}>{row.text}</span>
-        </div>
-      ))}
+    <div className="pane-body" data-sm-scroll="">
+      <div className="code-block">
+        {lines.map((row) => (
+          <div className="code-line" key={row.n}>
+            <span className="line-no">{row.n}</span>
+            <span className={row.kind ? `tok-${row.kind}` : undefined}>{row.text}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 });
 
-function PaneView({
+function PaneChrome({
   pane,
   focused,
+  pinnedSet,
   canClose,
   canMaximize,
+  inlineBody,
   noteText,
-  onNoteChange,
   onSelect,
   onClose,
+  onPin,
   onMaximize,
   onNewTab,
   handleProps,
@@ -212,12 +237,14 @@ function PaneView({
 }: {
   pane: Pick<PaneRenderState, 'id' | 'tabs' | 'activeTab' | 'maximized'>;
   focused: boolean;
+  pinnedSet: Set<string>;
   canClose: boolean;
   canMaximize: boolean;
+  inlineBody?: boolean;
   noteText?: string;
-  onNoteChange?: (id: string, value: string) => void;
   onSelect?: (id: string) => void;
   onClose?: (id: string) => void;
+  onPin?: (id: string) => void;
   onMaximize?: () => void;
   onNewTab?: () => void;
   handleProps?: PaneHandleProps;
@@ -235,20 +262,36 @@ function PaneView({
         }}
         {...handleProps}
       >
-        <div className="pane-tabs" role="tablist">
+        <div
+          className="pane-tabs"
+          role="tablist"
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+        >
           {pane.tabs.map((tabId) => {
             const tabItem = getItem(tabId);
             const isActive = tabId === pane.activeTab;
+            const isPinned = pinnedSet.has(tabId);
             return (
               <div
                 key={tabId}
                 role="tab"
                 aria-selected={isActive}
                 data-sm-tab={tabId}
-                className={`pane-tab ${isActive ? 'is-active' : ''}`}
+                data-sm-pinned={isPinned ? '' : undefined}
+                title={isPinned ? `${tabItem.title} (Pinned — right-click to unpin)` : `${tabItem.title} (Right-click to pin)`}
+                className={`pane-tab ${isActive ? 'is-active' : ''} ${isPinned ? 'is-pinned' : ''}`}
                 {...(helpers ? helpers.tabHandleProps(tabId) : undefined)}
+                onContextMenu={(e) => {
+                  if (!onPin) return;
+                  e.preventDefault();
+                  onPin(tabId);
+                }}
                 onMouseDown={(e) => {
-                  if (e.button === 1 && canClose && onClose) {
+                  if (e.button === 1 && canClose && !isPinned && onClose) {
                     e.preventDefault();
                     e.stopPropagation();
                     onClose(tabId);
@@ -262,21 +305,26 @@ function PaneView({
               >
                 <FileIcon kind={tabItem.kind} className="pane-tab-icon" />
                 <span className="pane-tab-title">{tabItem.title}</span>
-                {canClose && onClose && (
-                  <button
-                    type="button"
-                    className="pane-tab-close"
-                    aria-label={`Close ${tabItem.title}`}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onClose(tabId);
-                    }}
-                  >
-                    <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6">
-                      <path d="M3 3l6 6M9 3l-6 6" strokeLinecap="round" />
-                    </svg>
-                  </button>
+                {isPinned ? (
+                  <span className="pane-pin-dot" aria-label="Pinned" />
+                ) : (
+                  canClose &&
+                  onClose && (
+                    <button
+                      type="button"
+                      className="pane-tab-close"
+                      aria-label={`Close ${tabItem.title}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClose(tabId);
+                      }}
+                    >
+                      <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6">
+                        <path d="M3 3l6 6M9 3l-6 6" strokeLinecap="round" />
+                      </svg>
+                    </button>
+                  )
                 )}
               </div>
             );
@@ -325,9 +373,18 @@ function PaneView({
           )}
         </div>
       </div>
-      <div className="pane-body" onPointerDown={() => onSelect?.(pane.activeTab)}>
-        <PaneBody id={pane.activeTab} noteText={noteText} onNoteChange={onNoteChange} />
-      </div>
+      {inlineBody &&
+        (pane.activeTab === 'spec-pdf' ? (
+          <div className="pane-body">
+            <div className="doc-view">
+              <h1>Billing Specification v2.4</h1>
+              <p className="doc-meta">16 pages · PDF document</p>
+              <p>Proration, half-even tax rounding, credit notes, and organization seat limits.</p>
+            </div>
+          </div>
+        ) : (
+          <PaneBody id={pane.activeTab} noteText={noteText} />
+        ))}
     </div>
   );
 }
@@ -355,11 +412,13 @@ function MorphCard({ id, state, noteText }: { id: string; state: SplitWorkspaceS
           opacity: Math.max(0, Math.min(1, (m - 0.14) / 0.86)),
         }}
       >
-        <PaneView
+        <PaneChrome
           pane={{ id, tabs: [id], activeTab: id, maximized: false }}
           focused={true}
+          pinnedSet={EMPTY_SET}
           canClose={false}
           canMaximize={false}
+          inlineBody={true}
           noteText={noteText}
         />
       </div>
@@ -367,8 +426,9 @@ function MorphCard({ id, state, noteText }: { id: string; state: SplitWorkspaceS
   );
 }
 
+const EMPTY_SET = new Set<string>();
+
 const SidebarContent = memo(function SidebarContent({ controller }: { controller: SplitController }) {
-  // Fine-grained selectors: zero sidebar re-renders during 120fps spring frames!
   const items = useSplitSelector((s) => s.items, controller);
   const shownTree = useSplitSelector((s) => s.shownTree, controller);
   const focusedId = useSplitSelector((s) => s.focusedId, controller);
@@ -484,6 +544,7 @@ export function App() {
   const controller = useSplitWorkspace({
     items: ITEMS.map((i) => i.id),
     centerAction: isCapture ? 'swap' : 'tab',
+    maxMountedTabs: 5,
     manualClock: isCapture,
   });
   const state = useSplitState(controller);
@@ -491,14 +552,17 @@ export function App() {
   const noteSeq = useRef(1);
   const openItemCount = listOpenItems(state.tree).length;
   const openPaneCount = listPanes(state.tree).length;
+  const pinnedSet = new Set(state.pinned);
 
   useEffect(() => {
     if (isCapture) window.__smCtrl = controller;
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey && (e.key === ']' || e.key === '[')) {
-        e.preventDefault();
-        controller.cycleTab(e.key === ']' ? 1 : -1);
-      }
+      if (!e.altKey) return;
+      if (e.key === ']' || e.key === '[') { e.preventDefault(); controller.cycleTab(e.key === ']' ? 1 : -1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); controller.focusDirection('left'); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); controller.focusDirection('right'); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); controller.focusDirection('up'); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); controller.focusDirection('down'); }
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -517,20 +581,28 @@ export function App() {
     <SplitWorkspace
       controller={controller}
       className="app-root"
+      headerHeight={36}
       renderPane={(pane, handleProps, helpers) => (
-        <PaneView
+        <PaneChrome
           pane={pane}
           focused={pane.id === state.focusedId || pane.tabs.includes(state.focusedId)}
+          pinnedSet={pinnedSet}
           canClose={openItemCount > 1}
           canMaximize={openPaneCount > 1 || pane.maximized}
-          noteText={notes[pane.activeTab]}
-          onNoteChange={(id, val) => setNotes((prev) => ({ ...prev, [id]: val }))}
           onSelect={(id) => controller.select(id)}
           onClose={(id) => controller.close(id)}
+          onPin={(id) => controller.pin(id)}
           onMaximize={() => controller.maximize(pane.id)}
           onNewTab={() => addNewTab(pane.id)}
           handleProps={handleProps}
           helpers={helpers}
+        />
+      )}
+      renderTab={(id) => (
+        <PaneBody
+          id={id}
+          noteText={notes[id]}
+          onNoteChange={(nid, val) => setNotes((prev) => ({ ...prev, [nid]: val }))}
         />
       )}
       renderMorphCard={(id, s) => <MorphCard id={id} state={s} noteText={notes[id]} />}

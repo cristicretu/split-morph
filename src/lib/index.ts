@@ -14,6 +14,7 @@ export {
   type SplitGroupProps,
   type SplitPanelProps,
   type SplitWorkspaceProps,
+  type TabRenderContext,
 } from './react';
 export {
   addTabToPane,

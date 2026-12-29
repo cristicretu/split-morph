@@ -45,7 +45,7 @@ export function useBox(cb: (r: Rect) => void) {
 export function renderSeams(
   seams: Seam[],
   activeIdx: number,
-  onStart: (i: number, x: number, y: number) => void,
+  onStart: (i: number, x: number, y: number, pointerId: number) => void,
   onReset: (i: number) => void,
   onNudge: (i: number, delta: number) => void,
 ) {
@@ -62,7 +62,7 @@ export function renderSeams(
         'aria-valuemin': 0,
         'aria-valuemax': 100,
         'data-sm-seam': i,
-        onPointerDown: onDown((x, y) => onStart(i, x, y)),
+        onPointerDown: onDown((x, y, e) => onStart(i, x, y, e.pointerId)),
         onDoubleClick: () => onReset(i),
         onKeyDown: (e: RKeyboardEvent<HTMLDivElement>) => {
           const step = e.shiftKey ? 8 : 28, k = e.key;
@@ -100,20 +100,63 @@ export interface SplitGroupProps {
   children: ReactNode;
 }
 
+function buildGroupTree(dir: SplitDir, panels: ReactElement<SplitPanelProps>[], ids: string[], totalPx: number): SplitTree {
+  if (!panels.length) return null;
+  if (panels.length === 1) return createLeaf(ids[0], 1);
+  let fixedSum = 0, flexN = 0;
+  for (let i = 0; i < panels.length; i++) {
+    const ds = panels[i].props.defaultSize;
+    if (ds !== undefined && ds > 0) fixedSum += ds;
+    else flexN++;
+  }
+  const rem = flexN ? max(120 * flexN, (totalPx > 0 ? totalPx : 1000) - fixedSum) / flexN : 1;
+  return createBranch(dir, panels.map((p, i) => createLeaf(ids[i], p.props.defaultSize ?? rem)));
+}
+
 export function SplitGroup({ direction = 'row', className, style, onResize, onSnapChange, children }: SplitGroupProps) {
   const row = direction !== 'col' && direction !== 'vertical', dir: SplitDir = row ? 'row' : 'col';
   const panels = Children.toArray(children).filter((c): c is ReactElement<SplitPanelProps> => isValidElement(c));
   const ids = panels.map((p, i) => p.props.id ?? `p${i}`), sig = ids.join('|');
-  const build = (): SplitTree => panels.length === 1 ? createLeaf(ids[0], panels[0].props.defaultSize ?? 1) : createBranch(dir, panels.map((p, i) => createLeaf(ids[i], p.props.defaultSize ?? 1)));
 
-  const [tree, setTree] = useState<SplitTree>(build);
   const [sz, setSz] = useState({ w: 0, h: 0 });
+  const [tree, setTree] = useState<SplitTree>(() => buildGroupTree(dir, panels, ids, 0));
   const [snapped, setSnapped] = useState<Record<string, boolean>>({});
   const [activeIdx, setActiveIdx] = useState(-1);
-  const grab = useRef<{ tree: SplitTree; lay: ReturnType<typeof solveTree>; i: number; start: number } | null>(null);
+  const sized = useRef(false);
+  const prevVis = useRef<Record<string, boolean>>({});
+  const grab = useRef<{ tree: SplitTree; lay: ReturnType<typeof solveTree>; i: number; start: number; ptrId: number } | null>(null);
 
-  useEffect(() => { setTree(build()); setSnapped({}); }, [sig, dir]);
-  const ref = useBox((r) => setSz((p) => (p.w === r.w && p.h === r.h ? p : { w: r.w, h: r.h })));
+  useEffect(() => {
+    sized.current = sz.w > 0 && sz.h > 0;
+    setTree(buildGroupTree(dir, panels, ids, row ? sz.w : sz.h));
+    setSnapped({});
+  }, [sig, dir]);
+
+  // Re-initialize pixel defaultSizes accurately on first real ResizeObserver measurement
+  useEffect(() => {
+    const tot = row ? sz.w : sz.h;
+    if (tot > 0 && !sized.current) {
+      sized.current = true;
+      setTree(buildGroupTree(dir, panels, ids, tot));
+    }
+  }, [sz.w, sz.h, dir, row]);
+
+  // Clear internal snapped state when parent toggles `visible` prop back on
+  const visSig = panels.map((p, i) => `${ids[i]}:${p.props.visible !== false}`).join('|');
+  useEffect(() => {
+    let changed = false;
+    const next = { ...snapped };
+    panels.forEach((p, i) => {
+      const id = ids[i], v = p.props.visible !== false;
+      if (prevVis.current[id] !== undefined && prevVis.current[id] !== v && v && next[id]) { next[id] = false; changed = true; }
+      prevVis.current[id] = v;
+    });
+    if (changed) setSnapped(next);
+  }, [visSig]);
+
+  const ref = useBox((r) => {
+    if (r.w > 0 && r.h > 0) setSz((p) => (p.w === r.w && p.h === r.h ? p : { w: r.w, h: r.h }));
+  });
 
   const cons: Record<string, PaneConstraints> = {};
   panels.forEach((p, i) => {
@@ -121,16 +164,19 @@ export function SplitGroup({ direction = 'row', className, style, onResize, onSn
     cons[id] = { minW: row ? pr.minSize : undefined, minH: row ? undefined : pr.minSize, maxW: row ? pr.maxSize : undefined, maxH: row ? undefined : pr.maxSize, snap: pr.snap, visible: pr.visible !== false && !snapped[id] };
   });
 
-  const lay = solveTree(tree, sz.w || 1, sz.h || 1, cons);
+  const measured = sz.w > 0 && sz.h > 0;
+  const lay = measured ? solveTree(tree, sz.w, sz.h, cons) : null;
   const live = useRef({ row, cons, sz, onResize, onSnapChange });
   live.current = { row, cons, sz, onResize, onSnapChange };
 
-  useEffect(() => winBind('pointermove pointerup pointercancel', (e) => {
+  useEffect(() => winBind('pointermove pointerup pointercancel blur', (e) => {
     const g = grab.current;
     if (!g) return;
+    const pe = e as PointerEvent;
+    if (e.type !== 'blur' && pe.pointerId !== undefined && pe.pointerId !== g.ptrId) return;
     if (e.type[7] !== 'm') { grab.current = null; setActiveIdx(-1); return; }
     const { row: r, cons: c, sz: s, onResize: onR, onSnapChange: onS } = live.current;
-    const pe = e as PointerEvent, res = resizeDividerWithSnap(g.tree, g.lay, g.i, (r ? pe.clientX : pe.clientY) - g.start, pe.altKey, c);
+    const res = resizeDividerWithSnap(g.tree, g.lay, g.i, (r ? pe.clientX : pe.clientY) - g.start, pe.altKey, c);
     setTree(res.tree);
     if (res.snappedClosed) {
       setSnapped((p) => { const n = { ...p }; res.snappedClosed!.forEach((id) => (n[id] = true)); return n; });
@@ -144,17 +190,31 @@ export function SplitGroup({ direction = 'row', className, style, onResize, onSn
     }
   }), []);
 
+  // SSR / first-paint fallback: clean flex layout before ResizeObserver measures (zero 1px flash!)
+  if (!lay) {
+    return h(
+      'div',
+      { ref, className, style: { position: 'relative', display: 'flex', flexDirection: row ? 'row' : 'column', overflow: 'hidden', ...style } },
+      panels.map((p, i) => {
+        const id = ids[i], pr = p.props;
+        if (pr.visible === false || snapped[id]) return null;
+        const flex = pr.defaultSize ? `0 0 ${pr.defaultSize}px` : '1 1 0%';
+        return h('div', { key: id, 'data-sm-panel': id, className: pr.className, style: { flex, overflow: 'hidden', ...pr.style } }, pr.children);
+      }),
+    );
+  }
+
   return h(
     'div',
     { ref, className, style: { position: 'relative', overflow: 'hidden', userSelect: activeIdx >= 0 ? 'none' : undefined, ...style } },
     panels.map((p, i) => {
       const id = ids[i], r = lay.rects[id];
-      return r ? h('div', { key: id, 'data-sm-panel': id, className: p.props.className, style: box(r, p.props.style) }, p.props.children) : null;
+      return r ? h('div', { key: id, 'data-sm-panel': id, className: p.props.className, style: box(r, { pointerEvents: activeIdx >= 0 ? 'none' : undefined, ...p.props.style }) }, p.props.children) : null;
     }),
     renderSeams(
       lay.seams,
       activeIdx,
-      (i, x, y) => { grab.current = { tree, lay, i, start: row ? x : y }; setActiveIdx(i); },
+      (i, x, y, ptrId) => { grab.current = { tree, lay, i, start: row ? x : y, ptrId }; setActiveIdx(i); },
       (i) => setTree((t) => resetDivider(t, lay, i)),
       (i, d) => setTree((t) => resizeDividerWithSnap(t, lay, i, d, true, cons).tree),
     ),

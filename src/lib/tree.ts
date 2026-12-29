@@ -166,8 +166,23 @@ function bound(n: SplitNode, row: boolean, hi: boolean, c?: Record<string, PaneC
   return any ? acc : hi ? Infinity : 0;
 }
 
+function minReq(n: SplitNode, row: boolean, c: Record<string, PaneConstraints>): number {
+  if (!isBranch(n)) { const p = c[n.id]; return row ? (p?.minW ?? 0) : (p?.minH ?? 0); }
+  const same = (n.dir === 'row') === row, ks = n.kids;
+  let acc = 0;
+  for (let i = 0; i < ks.length; i++) {
+    const k = ks[i];
+    if (!isVis(k, c)) continue;
+    const m = !isBranch(k) ? (row ? (c[k.id]?.minW ?? 0) : (c[k.id]?.minH ?? 0)) : minReq(k, row, c);
+    acc = same ? acc + m : max(acc, m);
+  }
+  return acc;
+}
+
 export function solveTree(tree: SplitTree, w: number, h: number, c?: Record<string, PaneConstraints>): SolvedLayout {
   const rects: Record<string, Rect> = {}, seams: Seam[] = [], panes: string[] = [], leaves: Record<string, SplitLeaf> = {}, path: number[] = [];
+  let hasMin = false;
+  if (c) for (const k in c) if (c[k]?.minW || c[k]?.minH) { hasMin = true; break; }
 
   function walk(n: SplitNode, x: number, y: number, nw: number, nh: number) {
     if (!isBranch(n)) {
@@ -185,9 +200,30 @@ export function solveTree(tree: SplitTree, w: number, h: number, c?: Record<stri
     if (!visN) return;
     if (visN === 1) { path.push(only); walk(ks[only], x, y, nw, nh); path.pop(); return; }
     const row = n.dir === 'row', tot = row ? nw : nh, inv = tot / (sum || 1), sa = row ? y : x, sb = sa + (row ? nh : nw), from = row ? x : y;
+    let deficit = 0;
+    if (hasMin) {
+      let minSum = 0, freeSum = 0;
+      const mins = new Array<number>(len);
+      for (let i = 0; i < len; i++) {
+        const d = (fullSz[i] *= inv);
+        if (d > 0) {
+          const k = ks[i];
+          const m = !isBranch(k) ? (row ? (c![k.id]?.minW ?? 0) : (c![k.id]?.minH ?? 0)) : minReq(k, row, c!);
+          mins[i] = m; minSum += m;
+          if (m > d) deficit += m - d;
+          else freeSum += d - m;
+        } else mins[i] = 0;
+      }
+      if (deficit > 0.5 && minSum <= tot && freeSum > 0) {
+        const keep = max(0, (freeSum - deficit) / freeSum);
+        for (let i = 0; i < len; i++) if (fullSz[i] > 0) fullSz[i] = fullSz[i] <= mins[i] ? mins[i] : mins[i] + (fullSz[i] - mins[i]) * keep;
+      }
+    } else {
+      for (let i = 0; i < len; i++) fullSz[i] *= inv;
+    }
     let at = from, seen = 0, pSnap: number[] | null = null;
     for (let i = 0; i < len; i++) {
-      const d = (fullSz[i] *= inv);
+      const d = fullSz[i];
       if (!d) continue;
       const a = at; at += d; seen++;
       if (seen < visN) seams.push({ path: pSnap ?? (pSnap = path.slice()), index: i, dir: n.dir, pos: at, a: sa, b: sb, from, total: tot, sizes: fullSz });
@@ -243,7 +279,7 @@ export function hitTestDropTarget(aim: DropAim, x: number, y: number, maxP = MAX
   if (edge >= 16) ac.armed = true;
 
   const edgeLim = ac.centerAction === 'tab' && ei === 2 ? 8 : 16;
-  let side: DropSide, targetId: string | undefined, key: string;
+  let side: DropSide, targetId: string | undefined, tabIndex: number | undefined, key: string;
   if (edge < edgeLim && ac.armed && n < maxP && n > 1) {
     side = SIDES[ei]; key = `E:${ei}:${maxP}`;
   } else if (ac.inTree && inR(ac.oL.rects[ac.id], x, y)) {
@@ -258,10 +294,14 @@ export function hitTestDropTarget(aim: DropAim, x: number, y: number, maxP = MAX
     const isTab = ac.centerAction === 'tab', onBar = isTab && cy - r.y < 42 && fx > 0.12 && fx < 0.88;
     if (n >= maxP || (isTab ? (mid || onBar) : n > 1 && mid && !ac._sib?.has(tid) && (!ac.inTree || inR(ac.oL.rects[tid], x, y)))) {
       side = isTab ? 'tab' : 'center';
+      if (side === 'tab' && onBar) {
+        const lf = ac.rL.leaves[tid], tc = lf ? leafTabs(lf).length : 1;
+        tabIndex = clamp(Math.round(((cx - r.x) / max(1, min(r.w, tc * 124))) * tc), 0, tc);
+      }
     } else {
       side = SIDES[(ac._pDir?.[tid] === 'col' ? band(fx) : !band(fy)) ? +(fx >= 0.5) : 2 + +(fy >= 0.5)];
     }
-    key = `${tid}:${side}:${maxP}`;
+    key = tabIndex !== undefined ? `${tid}:t${tabIndex}:${maxP}` : `${tid}:${side}:${maxP}`;
   }
   const cache = ac._c ?? (ac._c = new Map()), cached = cache.get(key);
   if (cached) return cached;
@@ -270,13 +310,15 @@ export function hitTestDropTarget(aim: DropAim, x: number, y: number, maxP = MAX
   let next: SplitTree = key[0] === 'E'
     ? insertPane(rest, null, hid, side)
     : side === 'tab'
-      ? (dragTabs ? dragTabs.reduce<SplitTree>((a, t) => addTabToPane(a, targetId!, t), rest) : addTabToPane(rest, targetId!, hid))
+      ? (dragTabs
+        ? dragTabs.reduce<SplitTree>((a, t, idx) => addTabToPane(a, targetId!, t, tabIndex === undefined ? undefined : tabIndex + idx), rest)
+        : addTabToPane(rest, targetId!, hid, tabIndex))
       : side === 'center'
         ? swapPanes(ac.inTree ? ac.orig : rest, hid, targetId!)
         : insertPane(rest, targetId!, hid, side);
   if (side === 'tab' && dragActive) next = setActiveTab(next, dragActive);
   if (dragTabs && side !== 'tab' && side !== 'center') next = mapT(next, (nd) => (nd.id === hid ? createLeaf(hid, nd.w, dragTabs, dragActive) : nd));
-  const hit: DropHit = ac.inTree && shape(next) === (ac._origS ?? (ac._origS = shape(ac.orig))) ? { home: true, tree: ac.orig, side: null } : { home: false, tree: next, side, targetId };
+  const hit: DropHit = ac.inTree && shape(next) === (ac._origS ?? (ac._origS = shape(ac.orig))) ? { home: true, tree: ac.orig, side: null } : { home: false, tree: next, side, targetId, tabIndex };
   cache.set(key, hit);
   return hit;
 }

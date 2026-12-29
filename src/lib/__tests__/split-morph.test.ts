@@ -636,6 +636,134 @@ describe('Dockview parity: multi-tab groups, tear-off, maximize, serialization, 
   });
 });
 
+describe('Tier 1-3 edge cases & bounded LRU tab retention', () => {
+  it('supports sidebar-less mode and right-mounted sidebars without false unsplits', () => {
+    // 1. Sidebar-less pure Dockview mode (setRect('sb') never called)
+    const noSb = createSplitController({ items: ['a', 'b'], centerAction: 'tab', manualClock: true });
+    noSb.setRect('ws', { x: 0, y: 0, w: 1000, h: 700 });
+    noSb.addPane('b', { target: 'a', side: 'right' });
+    advance(noSb, 60);
+    noSb.down('pane', 'b', 700, 18);
+    noSb.move(60, 200); // near left edge, NO sidebar mounted -> must NOT unsplit!
+    expect(noSb.getState().drag.unsplit).toBe(false);
+    expect(noSb.getState().drag.phase).toBe('out');
+    noSb.cancel();
+
+    // 2. Right-mounted sidebar (sb.x >= ws.x + ws.w - 8)
+    const rightSb = createSplitController({ items: ['a', 'b', 'c'], centerAction: 'tab', manualClock: true });
+    rightSb.setRect('ws', { x: 0, y: 0, w: 960, h: 720 });
+    rightSb.setRect('sb', { x: 960, y: 0, w: 240, h: 720 });
+    rightSb.addPane('b', { target: 'a', side: 'right' });
+    advance(rightSb, 60);
+    rightSb.down('pane', 'b', 700, 18);
+    rightSb.move(740, 18);
+    rightSb.move(1050, 120); // drag into RIGHT sidebar -> unsplits cleanly!
+    expect(rightSb.getState().drag.unsplit).toBe(true);
+    rightSb.up();
+    advance(rightSb, 60);
+    expect(listPanes(rightSb.getState().tree)).toEqual(['a']);
+  });
+
+  it('enforces pinned tabs, onBeforeClose guard, dynamic setItems/removeItem, and spatial focusDirection', () => {
+    let allowClose = false;
+    const ctrl = createSplitController({
+      items: ['a', 'b', 'c', 'd'],
+      centerAction: 'tab',
+      pinned: ['a'],
+      onBeforeClose: () => allowClose,
+      manualClock: true,
+    });
+    ctrl.setRect('ws', { x: 0, y: 0, w: 1000, h: 800 });
+    ctrl.addPane('b', { target: 'a', side: 'tab' });
+    ctrl.addPane('c', { target: 'a', side: 'right' });
+    advance(ctrl, 60);
+
+    // Pinned tab cannot close and cannot be bypassed by reordering unpinned tab ahead of it
+    ctrl.close('a');
+    expect(listOpenItems(ctrl.getState().tree)).toContain('a');
+    ctrl.reorderTab('a', 1, 0);
+    expect(ctrl.getState().panes.find((p) => p.id === 'a')?.tabs).toEqual(['a', 'b']);
+
+    // onBeforeClose returning false blocks close; returning true allows close
+    ctrl.close('b');
+    expect(listOpenItems(ctrl.getState().tree)).toContain('b');
+    allowClose = true;
+    ctrl.close('b');
+    expect(listOpenItems(ctrl.getState().tree)).not.toContain('b');
+
+    // Pin survives JSON round-trip
+    const snap = ctrl.toJSON();
+    expect(snap.pinned).toEqual(['a']);
+
+    // Spatial keyboard navigation between left ('a') and right ('c') panes
+    ctrl.select('a');
+    expect(ctrl.focusDirection('right')).toBe(true);
+    expect(ctrl.getState().focusedId).toBe('c');
+    expect(ctrl.focusDirection('left')).toBe(true);
+    expect(ctrl.getState().focusedId).toBe('a');
+
+    // Dynamic setItems / removeItem including empty -> populated recovery
+    ctrl.setItems([]);
+    expect(ctrl.getState().tree).toBeNull();
+    ctrl.setItems(['x', 'y']);
+    expect(listPanes(ctrl.getState().tree)).toEqual(['x']);
+    ctrl.removeItem('x');
+    expect(listPanes(ctrl.getState().tree)).toEqual(['y']);
+  });
+
+  it('inserts at exact tab-bar drop index, enforces passive minW redistribution, defers SSR hydration, and caps LRU mountedTabs', () => {
+    // 1. Exact tab-bar insertion index between existing tabs
+    const t = addTabToPane(addTabToPane(createLeaf('a'), 'a', 'b'), 'a', 'c');
+    const aim = createAim(t, 'd', 900, 600, 'tab');
+    const leftSlot = hitTestDropTarget(aim, 130, 18); // near slot 1 of [a, b, c]
+    expect(leftSlot.side).toBe('tab');
+    expect(leftSlot.tabIndex).toBe(1);
+    expect(listOpenItems(leftSlot.tree)).toEqual(['a', 'd', 'b', 'c']);
+
+    // 2. Passive window shrink respects explicit minW constraints in solveTree
+    const two = insertPane(createLeaf('a', 1), 'a', 'b', 'right');
+    // At w=600, raw 50/50 would be 300/300, but minW: 400 on 'a' redistributes cleanly to 400/200
+    const solved = solveTree(two, 600, 400, { a: { minW: 400 }, b: { minW: 150 } });
+    expect(solved.rects.a.w).toBeCloseTo(400, 2);
+    expect(solved.rects.b.w).toBeCloseTo(200, 2);
+
+    // 3. SSR deferred hydration: does not read localStorage until hydrate()
+    const store = new Map<string, string>();
+    const prevLS = (globalThis as { localStorage?: unknown }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) },
+    });
+    try {
+      store.set('sm-ssr', JSON.stringify({ v: 1, items: ['a', 'b'], tree: createLeaf('b'), focusedId: 'b', maximizedId: null, constraints: {} }));
+      const ssrCtrl = createSplitController({ items: ['a', 'b'], storageKey: 'sm-ssr', ssr: true, manualClock: true });
+      expect(ssrCtrl.getState().focusedId).toBe('a'); // matches SSR initial state before hydrate!
+      ssrCtrl.hydrate();
+      expect(ssrCtrl.getState().focusedId).toBe('b'); // hydrated cleanly on client!
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevLS });
+    }
+
+    // 4. Bounded LRU mountedTabs cap & onTabEvict
+    const evicted: string[] = [];
+    const lruCtrl = createSplitController({
+      items: ['t1', 't2', 't3', 't4', 't5'],
+      centerAction: 'tab',
+      maxMountedTabs: 3,
+      onTabEvict: (id) => evicted.push(id),
+      manualClock: true,
+    });
+    lruCtrl.setRect('ws', { x: 0, y: 0, w: 900, h: 600 });
+    lruCtrl.addPane('t2', { target: 't1', side: 'tab' });
+    lruCtrl.addPane('t3', { target: 't1', side: 'tab' });
+    lruCtrl.addPane('t4', { target: 't1', side: 'tab' });
+    lruCtrl.addPane('t5', { target: 't1', side: 'tab' });
+    expect(lruCtrl.getState().mountedTabs).toHaveLength(3);
+    expect(lruCtrl.getState().mountedTabs).toEqual(['t5', 't4', 't3']);
+    expect(evicted).toEqual(['t1', 't2']);
+  });
+});
+
 describe('Allotment parity: min/max constraints, snap-to-collapse, visibility, seam reset & keyboard nudge', () => {
   it('enforces per-pane minW/maxW, snap-collapses past half minSize, and resets seams to 50/50', () => {
     const two = insertPane(createLeaf('a'), 'a', 'b', 'right');
@@ -718,12 +846,12 @@ describe('DnD parity: universal external drag-in bridge', () => {
   });
 });
 
-describe('bundle size proof gate (<= 12 KB full / <= 8.5 KB core / <= 3.5 KB group gzipped)', () => {
-  it('proves dist/index.js <= 12 KB, dist/core.js <= 8.5 KB, and dist/group.js <= 3.5 KB gzipped', () => {
+describe('bundle size proof gate (<= 14.5 KB full / <= 10 KB core / <= 4 KB group gzipped)', () => {
+  it('proves dist/index.js <= 14.5 KB, dist/core.js <= 10 KB, and dist/group.js <= 4 KB gzipped', () => {
     const limits: Record<string, number> = {
-      'dist/index.js': 12 * 1024,
-      'dist/core.js': 8.5 * 1024,
-      'dist/group.js': 3.5 * 1024,
+      'dist/index.js': 14.5 * 1024,
+      'dist/core.js': 10 * 1024,
+      'dist/group.js': 4 * 1024,
     };
     for (const [rel, cap] of Object.entries(limits)) {
       const raw = readFileSync(resolve(process.cwd(), rel));

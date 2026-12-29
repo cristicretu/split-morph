@@ -1,24 +1,24 @@
 # split-morph
 
-Docking workspaces, multi-tab groups, resizable split panels, and bidirectional sidebar-to-pane drag physics in one zero-dependency TypeScript + React package — **3.06 KB** gzipped for standalone split panels, **11.28 KB** gzipped for the full suite.
+Docking workspaces, multi-tab groups, zero-remount LRU tab retention, resizable split panels, and bidirectional sidebar-to-pane drag physics in one zero-dependency TypeScript + React package — **3.67 KB** gzipped for standalone split panels, **13.96 KB** gzipped for the full suite.
 
 Replaces Dockview, Allotment, `react-resizable-panels`, and custom DnD glue in a single package with critically-damped springs and zero layout reflow during drag.
 
 ## What's Inside
 
-- **First-Class Tabs & Docking:** Always-ready tab bars, drag tabs horizontally inside a tab bar to reorder live, pull vertically to tear off into a floating miniature pane card, drop onto any pane's tab bar or center to stack (`centerAction: 'tab'`), `cycleTab()` cycling, maximize/restore (`Escape` restores), `toJSON()` / `fromJSON()` serialization, optional `storageKey` persistence, and `onLayoutChange` / `onFocusChange` / `onClose` callbacks.
-- **Standalone Resizable Split Panels (`@cristicretu/split-morph/group` — 3.06 KB gz):** Drop-in declarative `<SplitGroup>` + `<SplitPanel>` with `direction="horizontal" | "vertical"`, `defaultSize`, per-pane `minSize` / `maxSize`, Allotment-style `snap`-to-collapse, `visible` toggling, magnetic `1/2` / `1/3` / `2/3` divider stops, double-click reset, and keyboard-accessible ARIA separators (`role="separator"`, Arrow / Shift+Arrow / Enter).
-- **Bidirectional Sidebar ↔ Pane Morph:** Drag a sidebar row past the sidebar edge to morph it into a floating miniature live pane card as the workspace steps back (`0.93×`) and panes slide open with locked resting content width (`bodyW`, zero text reflow). Drag any pane or tab back into the sidebar to unsplit it.
-- **Universal DnD:** PointerEvent mouse/touch/pen support (`touch-action: none`), built-in native HTML5 Drag & Drop on `<SplitWorkspace>` (`text/split-morph`, `getExternalId`, `onExternalDrop`), and `controller.dragExternal(id, x, y)` to drive live drop slots from `@dnd-kit`, Pragmatic DnD, or custom sensors.
-- **Zero-Reflow, Selector-Driven Performance:** Cached tree solves across animation frames, precomputed decay & zone hit-test caching (`0.13 µs` drop hit-test, `0.96 µs` 6-pane drag frame), and fine-grained `useSplitSelector` so non-dragged sidebar rows execute zero React re-renders during 120fps animations.
+- **Zero-Remount LRU Tab Pool & Scroll Memory (`renderTab` + `maxMountedTabs`):** Keep heavy viewers (PDF.js canvases, Monaco editors, iframes, WebGL) mounted in a flat keyed layer across tab switches, pane tear-offs, and cross-pane docking — **0 React remounts**. Inactive tabs within `maxMountedTabs` hide via `content-visibility: hidden` + `contain: strict` (`0ms` layout/paint); tabs evicted past the LRU cap automatically snapshot and restore their exact `scrollTop` / `scrollLeft` on return and fire `onTabEvict(id)`.
+- **First-Class Tabs & Docking:** In-bar horizontal tab reorder, vertical tear-off into a floating live card, exact cursor-index tab-bar docking, pinned tabs (`pin()`), `onBeforeClose` unsaved-changes guard, spatial keyboard pane focus (`focusDirection`), `cycleTab()`, spatial maximize/restore zoom, receding interruptible pane close, `toJSON()` / `fromJSON()`, and SSR-safe deferred `storageKey` hydration (`ssr: true`).
+- **Standalone Resizable Split Panels (`@cristicretu/split-morph/group` — 3.67 KB gz):** Drop-in declarative `<SplitGroup>` + `<SplitPanel>` with pixel `defaultSize` + flex remainder, SSR-safe first paint, per-pane `minSize` / `maxSize`, Allotment-style `snap`-to-collapse (with controlled `visible` reopen), magnetic `1/2` / `1/3` / `2/3` divider stops, double-click reset, iframe drag shield, multi-touch `pointerId` isolation, and keyboard-accessible ARIA separators.
+- **Bidirectional Sidebar ↔ Pane Morph:** Supports left sidebars, right sidebars, scrollable sidebars (live row rect sync), and sidebar-less pure docking workspaces.
+- **Universal DnD:** PointerEvent mouse/touch/pen support with iframe drag shield and `contentEditable` `⌘Z` protection, built-in native HTML5 Drag & Drop (`text/split-morph`), and `controller.dragExternal(id, x, y)` for `@dnd-kit` or custom sensors.
 
 ## Bundle Size
 
 | Library / Entry | Gzipped | Brotli | Dependencies |
 | :--- | ---: | ---: | :--- |
-| **`@cristicretu/split-morph/group` (`<SplitGroup>`)** | **3.06 KB** | **2.79 KB** | **0** |
-| **`@cristicretu/split-morph/core` (headless)** | **8.03 KB** | **7.32 KB** | **0** |
-| **`@cristicretu/split-morph` (full React suite)** | **11.28 KB** | **10.19 KB** | **0** |
+| **`@cristicretu/split-morph/group` (`<SplitGroup>`)** | **3.67 KB** | **3.35 KB** | **0** |
+| **`@cristicretu/split-morph/core` (headless)** | **9.46 KB** | **8.66 KB** | **0** |
+| **`@cristicretu/split-morph` (full React suite)** | **13.96 KB** | **12.65 KB** | **0** |
 | `react-resizable-panels` | ~10 KB | — | 0 |
 | `allotment` | ~14 KB | — | 1+ |
 | `@dnd-kit/core` + `sortable` | ~16 KB | — | 2+ |
@@ -30,7 +30,7 @@ Replaces Dockview, Allotment, `react-resizable-panels`, and custom DnD glue in a
 npm install @cristicretu/split-morph
 ```
 
-## Full Docking Workspace (Tabs + Morph + HTML5 DnD)
+## Zero-Remount Docking Workspace (PDF / Heavy Viewers + LRU + Morph)
 
 ```tsx
 import {
@@ -38,35 +38,39 @@ import {
   SplitSidebar,
   SplitSidebarRow,
   SplitWorkspace,
-  useSplitSelector,
   useSplitState,
   useSplitWorkspace,
 } from '@cristicretu/split-morph';
 
 export function App() {
   const ctrl = useSplitWorkspace({
-    items: ['a', 'b', 'c'],
-    centerAction: 'tab',      // 'tab' to stack tabs on center/tab bar, 'swap' to swap panes
+    items: ['spec.pdf', 'notes.md', 'diff.ts'],
+    centerAction: 'tab',
+    maxMountedTabs: 5,        // bounded LRU; older hidden tabs evict + snapshot scrollTop
     storageKey: 'my-layout',  // optional localStorage persistence
+    ssr: true,                // defer storage/matchMedia hydration until mount
+    onTabEvict: (id) => releaseViewerMemory(id),
   });
   const state = useSplitState(ctrl);
 
   return (
     <SplitWorkspace
       controller={ctrl}
+      headerHeight={36}
       style={{ width: '100vw', height: '100vh' }}
       renderPane={(pane, handleProps, { tabHandleProps }) => (
-        <div>
-          <header {...handleProps}>
-            {pane.tabs.map((id) => (
-              <div key={id} {...tabHandleProps(id)} onClick={() => ctrl.select(id)}>
-                {id}
-              </div>
-            ))}
-            <button onClick={() => ctrl.addPane(`note-${Date.now()}`, { target: pane.id, side: 'tab' })}>+</button>
-            <button onClick={() => ctrl.maximize(pane.id)}>Max</button>
-          </header>
-          <main>Active tab: {pane.activeTab}</main>
+        <header {...handleProps} style={{ height: 36, display: 'flex' }}>
+          {pane.tabs.map((id) => (
+            <div key={id} {...tabHandleProps(id)} onClick={() => ctrl.select(id)}>
+              {id}
+            </div>
+          ))}
+        </header>
+      )}
+      // Flat keyed content layer: tearing a tab into a new split NEVER remounts it!
+      renderTab={(id) => (
+        <div data-sm-scroll="" style={{ height: '100%', overflow: 'auto' }}>
+          <MyHeavyViewer id={id} />
         </div>
       )}
       renderMorphCard={(id, s) => <div>{id} ({Math.round(s.drag.morph * 100)}%)</div>}
@@ -84,7 +88,7 @@ export function App() {
 }
 ```
 
-## Standalone Resizable Panels (`3.06 KB` gzipped)
+## Standalone Resizable Panels (`3.67 KB` gzipped)
 
 ```tsx
 import { SplitGroup, SplitPanel } from '@cristicretu/split-morph/group';
@@ -106,22 +110,11 @@ export function EditorLayout() {
 }
 ```
 
-## External DnD Bridge (HTML5, `@dnd-kit`, Pragmatic DnD)
-
-Native HTML5 elements with `dataTransfer.setData('text/split-morph', id)` dock directly into `<SplitWorkspace>`. For `@dnd-kit` or custom pointer sensors, forward coordinates into the controller:
-
-```ts
-ctrl.dragExternal(itemId, clientX, clientY);
-ctrl.move(clientX, clientY);
-ctrl.up();     // docks into the active drop slot or tab bar
-ctrl.cancel(); // aborts cleanly
-```
-
 ## Development
 
 ```bash
-npm run dev       # Interactive playground on http://127.0.0.1:5214
-npm test          # Vitest suite (tree, tabs, constraints, snap, DnD, undo, size gate)
+npm run dev       # Interactive playground on http://127.0.0.1:5214 (includes virtualized PDF viewer)
+npm test          # Vitest suite (28 tests: tree, tabs, LRU, pin, SSR, constraints, DnD, size gates)
 npm run build     # Build library bundles + TypeScript declarations + demo
 npm run size      # Verify bundle ceilings (index / core / group)
 ```
