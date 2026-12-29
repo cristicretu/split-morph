@@ -18,6 +18,7 @@ export interface PaneConstraints {
   maxH?: number;
   snap?: boolean;
   visible?: boolean;
+  fixed?: boolean;
 }
 
 export interface SplitLeaf {
@@ -53,6 +54,7 @@ export interface SolvedLayout {
   seams: Seam[];
   panes: string[];
   leaves: Record<string, SplitLeaf>;
+  folded: string[];
 }
 
 export interface MiniMapRect extends Rect {
@@ -71,6 +73,7 @@ export interface DropAim {
   rL: SolvedLayout;
   armed: boolean;
   centerAction: CenterAction;
+  rtl?: boolean;
   dragTabs?: string[];
   dragActive?: string;
 }
@@ -112,10 +115,13 @@ export interface PaneRenderState {
   scale: number;
   opacity: number;
   bodyW: number;
+  bodyH: number;
   moving: boolean;
   landing: boolean;
   exiting: boolean;
   maximized: boolean;
+  folded: boolean;
+  resizing: boolean;
 }
 
 export interface SplitSnapshot {
@@ -126,6 +132,7 @@ export interface SplitSnapshot {
   maximizedId: string | null;
   constraints: Record<string, PaneConstraints>;
   pinned?: string[];
+  floating?: Record<string, Rect>;
 }
 
 export interface SplitWorkspaceState {
@@ -136,6 +143,9 @@ export interface SplitWorkspaceState {
   maximizedId: string | null;
   pinned: string[];
   mountedTabs: string[];
+  floating: Record<string, Rect>;
+  announcement: string;
+  rtl: boolean;
   gap: number;
   panes: PaneRenderState[];
   seams: Seam[];
@@ -158,7 +168,10 @@ export interface SplitControllerOptions {
   centerAction?: CenterAction;
   constraints?: Record<string, PaneConstraints>;
   storageKey?: string;
+  migrate?: (raw: unknown) => SplitSnapshot | null;
+  pruneStaleIds?: boolean;
   ssr?: boolean;
+  rtl?: boolean;
   reducedMotion?: boolean;
   manualClock?: boolean;
   onLayoutChange?: (snapshot: SplitSnapshot) => void;
@@ -166,4 +179,5 @@ export interface SplitControllerOptions {
   onBeforeClose?: (id: string) => boolean;
   onClose?: (id: string) => void;
   onTabEvict?: (id: string) => void;
+  onResizeEnd?: (rects: Record<string, Rect>) => void;
 }

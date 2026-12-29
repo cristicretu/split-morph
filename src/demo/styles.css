@@ -489,6 +489,38 @@ body,
   padding: 16px 20px;
 }
 
+.pane-folded-strip {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #f8f8f6;
+  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 4px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.pane-folded-strip:hover {
+  background: #f1f0ec;
+  color: var(--ink);
+}
+
+.pane-folded-label {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-height: calc(100% - 28px);
+}
+
 /* Virtualized multi-page PDF viewer */
 .pdf-shell {
   height: 100%;

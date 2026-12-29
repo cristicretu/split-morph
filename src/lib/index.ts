@@ -17,6 +17,7 @@ export {
   type TabRenderContext,
 } from './react';
 export {
+  adaptFixedResize,
   addTabToPane,
   createSplitController,
   hitTestDropTarget,
@@ -26,6 +27,7 @@ export {
   removePane,
   resetDivider,
   resizeDivider,
+  resourceIdOf,
   solveMiniMap,
   solveTree,
   type SplitController,

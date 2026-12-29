@@ -17,6 +17,7 @@ import type {
 } from './types';
 
 export const MAX_PANES = 6;
+const FOLD_PX = 36;
 const SIDES: DropSide[] = ['left', 'right', 'top', 'bottom'];
 export const isBranch = (n: SplitNode): n is SplitBranch => 'dir' in n;
 export const createLeaf = (id: string, w = 1, tabs?: string[], active?: string): SplitLeaf =>
@@ -25,6 +26,7 @@ export const createBranch = (dir: SplitDir, kids: SplitNode[], w = 1): SplitBran
 export const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 export const leafTabs = (l: SplitLeaf): string[] => (l.tabs?.length ? l.tabs : [l.id]);
 export const leafActive = (l: SplitLeaf): string => l.active ?? l.tabs?.[0] ?? l.id;
+export const resourceIdOf = (id: string): string => { const i = id.indexOf('#'); return i < 0 ? id : id.slice(0, i); };
 
 const inR = (r: Rect | undefined, x: number, y: number) => !!r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 const sumW = (ns: SplitNode[]) => { let s = 0; for (let i = 0; i < ns.length; i++) s += ns[i].w; return s; };
@@ -149,6 +151,13 @@ function isVis(n: SplitNode, c?: Record<string, PaneConstraints>): boolean {
   return false;
 }
 
+function hasFocus(n: SplitNode, fid?: string): boolean {
+  if (!fid) return false;
+  if (!isBranch(n)) return n.id === fid || !!n.tabs?.includes(fid);
+  for (let i = 0; i < n.kids.length; i++) if (hasFocus(n.kids[i], fid)) return true;
+  return false;
+}
+
 function bound(n: SplitNode, row: boolean, hi: boolean, c?: Record<string, PaneConstraints>): number {
   if (!isBranch(n)) {
     const p = c?.[n.id];
@@ -179,8 +188,59 @@ function minReq(n: SplitNode, row: boolean, c: Record<string, PaneConstraints>):
   return acc;
 }
 
-export function solveTree(tree: SplitTree, w: number, h: number, c?: Record<string, PaneConstraints>): SolvedLayout {
-  const rects: Record<string, Rect> = {}, seams: Seam[] = [], panes: string[] = [], leaves: Record<string, SplitLeaf> = {}, path: number[] = [];
+// Keep `fixed: true` panes at their exact pixel dimensions when viewport resizes; flex siblings absorb the delta
+export function adaptFixedResize(
+  tree: SplitTree,
+  prevLayout: SolvedLayout,
+  newW: number,
+  newH: number,
+  c?: Record<string, PaneConstraints>,
+): SplitTree {
+  if (!tree || !c) return tree;
+  let anyFixed = false;
+  for (const k in c) if (c[k]?.fixed) { anyFixed = true; break; }
+  if (!anyFixed) return tree;
+  const next = tidyTree(tree);
+  if (!next) return tree;
+
+  const isFixed = (n: SplitNode) => !isBranch(n) && !!c[n.id]?.fixed;
+  const walk = (n: SplitNode, nw: number, nh: number) => {
+    if (!isBranch(n)) return;
+    const row = n.dir === 'row', tot = row ? nw : nh, ks = n.kids;
+    let fixSum = 0, flexSum = 0, fixCount = 0;
+    const oldPx = new Array<number>(ks.length);
+    for (let i = 0; i < ks.length; i++) {
+      const k = ks[i];
+      if (!isVis(k, c)) { oldPx[i] = 0; continue; }
+      const r = !isBranch(k) ? prevLayout.rects[k.id] : null;
+      const px = r ? (row ? r.w : r.h) : 0;
+      oldPx[i] = px;
+      if (isFixed(k) && px > 0) { fixSum += px; fixCount++; }
+      else flexSum += k.w;
+    }
+    if (fixCount > 0 && flexSum > 0 && fixSum < tot - 60) {
+      const rem = tot - fixSum;
+      for (let i = 0; i < ks.length; i++) {
+        const k = ks[i];
+        if (!isVis(k, c)) continue;
+        const sz = isFixed(k) && oldPx[i] > 0 ? oldPx[i] : rem * (k.w / flexSum);
+        k.w = max(1e-3, sz);
+        walk(k, row ? sz : nw, row ? nh : sz);
+      }
+    } else {
+      const sum = sumW(ks) || 1;
+      for (let i = 0; i < ks.length; i++) {
+        const sz = (tot * ks[i].w) / sum;
+        walk(ks[i], row ? sz : nw, row ? nh : sz);
+      }
+    }
+  };
+  walk(next, newW, newH);
+  return next;
+}
+
+export function solveTree(tree: SplitTree, w: number, h: number, c?: Record<string, PaneConstraints>, focusedId?: string): SolvedLayout {
+  const rects: Record<string, Rect> = {}, seams: Seam[] = [], panes: string[] = [], leaves: Record<string, SplitLeaf> = {}, folded: string[] = [], path: number[] = [];
   let hasMin = false;
   if (c) for (const k in c) if (c[k]?.minW || c[k]?.minH) { hasMin = true; break; }
 
@@ -201,6 +261,24 @@ export function solveTree(tree: SplitTree, w: number, h: number, c?: Record<stri
     if (visN === 1) { path.push(only); walk(ks[only], x, y, nw, nh); path.pop(); return; }
     const row = n.dir === 'row', tot = row ? nw : nh, inv = tot / (sum || 1), sa = row ? y : x, sb = sa + (row ? nh : nw), from = row ? x : y;
     let deficit = 0;
+    const autoFold = (targetMin: number[], minSum: number) => {
+      let curMin = minSum, foldCount = 0;
+      const isFolded = new Array<boolean>(len);
+      for (let i = len - 1; i >= 0 && curMin > tot && visN - foldCount > 1; i--) {
+        if (fullSz[i] > 0 && !isBranch(ks[i]) && !hasFocus(ks[i], focusedId)) {
+          isFolded[i] = true; foldCount++;
+          curMin = curMin - targetMin[i] + FOLD_PX;
+          folded.push((ks[i] as SplitLeaf).id);
+        }
+      }
+      if (foldCount > 0) {
+        const remTot = max(1, tot - foldCount * FOLD_PX);
+        let remW = 0;
+        for (let i = 0; i < len; i++) if (fullSz[i] > 0 && !isFolded[i]) remW += ks[i].w;
+        const remInv = remTot / (remW || 1);
+        for (let i = 0; i < len; i++) if (fullSz[i] > 0) fullSz[i] = isFolded[i] ? FOLD_PX : ks[i].w * remInv;
+      }
+    };
     if (hasMin) {
       let minSum = 0, freeSum = 0;
       const mins = new Array<number>(len);
@@ -214,12 +292,19 @@ export function solveTree(tree: SplitTree, w: number, h: number, c?: Record<stri
           else freeSum += d - m;
         } else mins[i] = 0;
       }
-      if (deficit > 0.5 && minSum <= tot && freeSum > 0) {
+      if (minSum > tot && visN > 1 && tot >= FOLD_PX * 2) {
+        autoFold(mins, minSum);
+      } else if (deficit > 0.5 && freeSum > 0) {
         const keep = max(0, (freeSum - deficit) / freeSum);
         for (let i = 0; i < len; i++) if (fullSz[i] > 0) fullSz[i] = fullSz[i] <= mins[i] ? mins[i] : mins[i] + (fullSz[i] - mins[i]) * keep;
       }
     } else {
       for (let i = 0; i < len; i++) fullSz[i] *= inv;
+      if (row && visN > 1 && tot >= 120 && tot < visN * 120) {
+        const mins = new Array<number>(len);
+        for (let i = 0; i < len; i++) mins[i] = fullSz[i] > 0 ? 120 : 0;
+        autoFold(mins, visN * 120);
+      }
     }
     let at = from, seen = 0, pSnap: number[] | null = null;
     for (let i = 0; i < len; i++) {
@@ -233,11 +318,11 @@ export function solveTree(tree: SplitTree, w: number, h: number, c?: Record<stri
     }
   }
   if (tree && w > 0 && h > 0) walk(tree, 0, 0, w, h);
-  return { rects, seams, panes, leaves };
+  return { rects, seams, panes, leaves, folded };
 }
 
 export const solveMiniMap = (tree: SplitTree, w: number, h: number, focusedId?: string, c?: Record<string, PaneConstraints>): MiniMapRect[] => {
-  const { leaves, rects, panes } = solveTree(tree, w, h, c);
+  const { leaves, rects, panes } = solveTree(tree, w, h, c, focusedId);
   return panes.map((id) => {
     const r = rects[id];
     return { id, x: r.x + 0.5, y: r.y + 0.5, w: max(2, r.w - 1), h: max(2, r.h - 1), focused: id === focusedId || !!leaves[id]?.tabs?.includes(focusedId ?? '') };
@@ -246,7 +331,7 @@ export const solveMiniMap = (tree: SplitTree, w: number, h: number, focusedId?: 
 
 interface AimCache extends DropAim { _c?: Map<string, DropHit>; _origS?: string; _pDir?: Record<string, SplitDir>; _sib?: Set<string>; }
 
-export function createAim(tree: SplitTree, id: string, w: number, h: number, centerAction: CenterAction = 'swap', wholeLeaf = false, c?: Record<string, PaneConstraints>): DropAim {
+export function createAim(tree: SplitTree, id: string, w: number, h: number, centerAction: CenterAction = 'swap', wholeLeaf = false, c?: Record<string, PaneConstraints>, rtl = false): DropAim {
   const loc = locate(tree, id), inTree = !!loc, rest = inTree ? removePane(tree, id, wholeLeaf) : tree, lf = wholeLeaf ? loc?.[0] : undefined;
   const _pDir: Record<string, SplitDir> = {};
   const fillD = (n: SplitTree, d?: SplitDir) => {
@@ -258,7 +343,7 @@ export function createAim(tree: SplitTree, id: string, w: number, h: number, cen
   const _sib = new Set<string>();
   if (loc?.[1]) for (const k of loc[1].kids) if (!isBranch(k)) _sib.add(k.id);
   const aim: AimCache = {
-    w, h, id, inTree, orig: tree, rest, oL: solveTree(tree, w, h, c), rL: solveTree(rest, w, h, c), armed: false, centerAction,
+    w, h, id, inTree, orig: tree, rest, oL: solveTree(tree, w, h, c), rL: solveTree(rest, w, h, c), armed: false, centerAction, rtl,
     dragTabs: lf?.tabs && lf.tabs.length > 1 ? [...lf.tabs] : undefined,
     dragActive: lf?.tabs && lf.tabs.length > 1 ? leafActive(lf) : undefined,
     _pDir, _sib,
@@ -271,7 +356,7 @@ const band = (u: number) => u < 0.28 || u > 0.72;
 export function hitTestDropTarget(aim: DropAim, x: number, y: number, maxP = MAX_PANES): DropHit {
   const ac = aim as AimCache, rest = ac.rest;
   if (!rest) return { home: true, tree: ac.orig, side: null };
-  const { panes, rects } = ac.rL, n = panes.length, w = ac.w, h = ac.h;
+  const { panes, rects } = ac.rL, n = panes.length, w = ac.w, h = ac.h, rtl = !!ac.rtl;
   let edge = x, ei = 0;
   if (w - x < edge) { edge = w - x; ei = 1; }
   if (y < edge) { edge = y; ei = 2; }
@@ -281,7 +366,8 @@ export function hitTestDropTarget(aim: DropAim, x: number, y: number, maxP = MAX
   const edgeLim = ac.centerAction === 'tab' && ei === 2 ? 8 : 16;
   let side: DropSide, targetId: string | undefined, tabIndex: number | undefined, key: string;
   if (edge < edgeLim && ac.armed && n < maxP && n > 1) {
-    side = SIDES[ei]; key = `E:${ei}:${maxP}`;
+    const mappedEi = rtl && ei < 2 ? 1 - ei : ei;
+    side = SIDES[mappedEi]; key = `E:${mappedEi}:${maxP}`;
   } else if (ac.inTree && inR(ac.oL.rects[ac.id], x, y)) {
     return { home: true, tree: ac.orig, side: null };
   } else {
@@ -296,10 +382,12 @@ export function hitTestDropTarget(aim: DropAim, x: number, y: number, maxP = MAX
       side = isTab ? 'tab' : 'center';
       if (side === 'tab' && onBar) {
         const lf = ac.rL.leaves[tid], tc = lf ? leafTabs(lf).length : 1;
-        tabIndex = clamp(Math.round(((cx - r.x) / max(1, min(r.w, tc * 124))) * tc), 0, tc);
+        const barOff = rtl ? r.x + r.w - cx : cx - r.x;
+        tabIndex = clamp(Math.round((barOff / max(1, min(r.w, tc * 124))) * tc), 0, tc);
       }
     } else {
-      side = SIDES[(ac._pDir?.[tid] === 'col' ? band(fx) : !band(fy)) ? +(fx >= 0.5) : 2 + +(fy >= 0.5)];
+      const horiz = ac._pDir?.[tid] === 'col' ? band(fx) : !band(fy);
+      side = SIDES[horiz ? (rtl ? +(fx < 0.5) : +(fx >= 0.5)) : 2 + +(fy >= 0.5)];
     }
     key = tabIndex !== undefined ? `${tid}:t${tabIndex}:${maxP}` : `${tid}:${side}:${maxP}`;
   }

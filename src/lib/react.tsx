@@ -13,9 +13,9 @@ import {
   type ReactNode,
 } from 'react';
 import { box, ink, onDown, rectOf, renderSeams, SplitGroup, SplitPanel, tr, useBox, winBind, type SplitGroupProps, type SplitPanelProps } from './group';
-import { max } from './springs';
+import { abs, max } from './springs';
 import { createSplitController, type SplitController } from './store';
-import { solveMiniMap } from './tree';
+import { listOpenItems, solveMiniMap } from './tree';
 import type { DropHit, PaneRenderState, Rect, SplitControllerOptions, SplitTree, SplitWorkspaceState } from './types';
 
 export { SplitGroup, SplitPanel, type SplitGroupProps, type SplitPanelProps };
@@ -25,20 +25,36 @@ const MIME = 'text/split-morph';
 const TOUCH_NONE: CSSProperties = { touchAction: 'none' };
 const HIDDEN_TAB: CSSProperties = { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', overflow: 'hidden', contentVisibility: 'hidden', contain: 'strict', visibility: 'hidden', pointerEvents: 'none', zIndex: -1 };
 const FULL_INNER: CSSProperties = { width: '100%', height: '100%', overflow: 'hidden' };
+const SR_ONLY: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 };
 const useCtrl = (c?: SplitController) => c ?? useContext(Ctx)!;
 const active = (p: string) => p !== 'idle' && p !== 'press';
 const sh = (k: number, ba = 0.08) => `0 ${14 * k}px ${34 * k}px ${ink(0.18 * k)},0 0 0 1px ${ink(ba)}`;
-const card = (r: Rect, rad: number, shadow: string | undefined, z: number, s?: number, fixed?: boolean) =>
-  box(r, { borderRadius: rad, boxShadow: shadow, zIndex: z, background: '#fff', pointerEvents: fixed ? 'none' : undefined }, s, fixed);
+const card = (r: Rect, rad: number, shadow: string | undefined, z: number, s?: number, noPtr?: boolean) =>
+  box(r, { borderRadius: rad, boxShadow: shadow, zIndex: z, background: '#fff', pointerEvents: noPtr ? 'none' : undefined }, s);
 const isEditable = (el: HTMLElement | null) => !!(el && (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable));
 
-// Per-controller active pointerId so multi-touch never collides mid-drag
+// Per-controller active pointerId & workspace DOM scope (prevents multi-touch & multi-workspace collisions)
 const activePtr = new WeakMap<SplitController, number>();
+const wsRoots = new WeakMap<SplitController, HTMLElement>();
+const mountedCtrls = new Set<SplitController>();
+let lastActiveCtrl: SplitController | null = null;
+
+function ownsKeyEvent(ctrl: SplitController, target: EventTarget | null): boolean {
+  const st = ctrl.getState();
+  if (st.drag.phase !== 'idle' || st.activeSeam >= 0) return true;
+  const root = wsRoots.get(ctrl);
+  if (root && target instanceof Node && root.contains(target)) return true;
+  const isDocLevel = !target || target === document.body || target === document.documentElement || target === window;
+  if (!isDocLevel) return false;
+  return mountedCtrls.size <= 1 || lastActiveCtrl === ctrl;
+}
 
 export function useSplitWorkspace(options: SplitControllerOptions): SplitController {
   const ref = useRef<SplitController | null>(null);
   const ctrl = (ref.current ??= createSplitController(options));
   useEffect(() => {
+    mountedCtrls.add(ctrl);
+    if (!lastActiveCtrl) lastActiveCtrl = ctrl;
     ctrl.hydrate();
     const off = winBind('pointermove pointerup pointercancel blur keydown', (e) => {
       if (e.type === 'blur') {
@@ -47,6 +63,7 @@ export function useSplitWorkspace(options: SplitControllerOptions): SplitControl
         if (st.drag.phase !== 'idle' || st.activeSeam >= 0) ctrl.cancel();
       } else if (e.type[0] === 'k') {
         const k = e as KeyboardEvent;
+        if (k.defaultPrevented || !ownsKeyEvent(ctrl, k.target)) return;
         if ((k.key === 'Escape' && ctrl.cancel()) || ((k.metaKey || k.ctrlKey) && !k.shiftKey && /^z$/i.test(k.key) && !isEditable(k.target as HTMLElement | null) && ctrl.undo())) k.preventDefault();
       } else {
         const pe = e as PointerEvent, pid = activePtr.get(ctrl);
@@ -55,7 +72,11 @@ export function useSplitWorkspace(options: SplitControllerOptions): SplitControl
         else { activePtr.delete(ctrl); ctrl.up(); }
       }
     });
-    return () => { off(); activePtr.delete(ctrl); ctrl.destroy(); };
+    return () => {
+      off(); activePtr.delete(ctrl); mountedCtrls.delete(ctrl);
+      if (lastActiveCtrl === ctrl) lastActiveCtrl = null;
+      ctrl.destroy();
+    };
   }, [ctrl]);
   return ctrl;
 }
@@ -87,6 +108,7 @@ export interface PaneHelpers {
 export interface TabRenderContext {
   active: boolean;
   pane: PaneRenderState | null;
+  floating?: boolean;
 }
 
 export interface SplitWorkspaceProps {
@@ -95,6 +117,7 @@ export interface SplitWorkspaceProps {
   style?: CSSProperties;
   children?: ReactNode;
   headerHeight?: number;
+  containTabs?: boolean;
   renderPane?: (pane: PaneRenderState, handleProps: PaneHandleProps, helpers: PaneHelpers) => ReactNode;
   renderTab?: (id: string, ctx: TabRenderContext) => ReactNode;
   renderMorphCard?: (id: string, state: SplitWorkspaceState) => ReactNode;
@@ -102,81 +125,147 @@ export interface SplitWorkspaceProps {
   onExternalDrop?: (e: RDragEvent<HTMLDivElement>, hit: DropHit | null) => void;
 }
 
-// Flat zero-remount tab host with content-visibility:hidden + automatic scroll snapshot/restore
+type ScrollBucket = Map<string, [number, number]>;
+
+// Flat zero-remount tab host with multi-scroller & async-height scroll restoration
 const SplitTabSlot = memo(function SplitTabSlot({
-  id, pane, focused, gap, headerHeight, shield, scrollMem, onFocus, children,
+  id, pane, floatRect, focused, gap, headerHeight, shield, containTabs, scrollMem, onFocus, children,
 }: {
   id: string;
   pane: PaneRenderState | null;
+  floatRect: Rect | null;
   focused: boolean;
   gap: number;
   headerHeight: number;
   shield: boolean;
-  scrollMem: Map<string, [number, number]>;
+  containTabs: boolean;
+  scrollMem: Map<string, ScrollBucket>;
   onFocus: (id: string) => void;
   children?: ReactNode;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const findScroller = () => {
+  const restoringRef = useRef(false);
+  const getScrollers = (): Array<[string, HTMLElement]> => {
     const el = hostRef.current;
-    return el ? (el.querySelector<HTMLElement>('[data-sm-scroll]') ?? el) : null;
+    if (!el) return [];
+    const found = el.querySelectorAll<HTMLElement>('[data-sm-scroll]');
+    if (!found.length) return [['', el]];
+    const out: Array<[string, HTMLElement]> = [];
+    found.forEach((n, idx) => out.push([n.getAttribute('data-sm-scroll') || String(idx), n]));
+    return out;
   };
   const saveScroll = () => {
-    const sc = findScroller();
-    if (sc && (sc.scrollTop || sc.scrollLeft)) scrollMem.set(id, [sc.scrollLeft, sc.scrollTop]);
+    if (restoringRef.current) return;
+    const scs = getScrollers();
+    if (!scs.length) return;
+    let bucket = scrollMem.get(id);
+    for (let i = 0; i < scs.length; i++) {
+      const [k, sc] = scs[i];
+      if (sc.scrollTop || sc.scrollLeft || bucket?.has(k)) {
+        if (!bucket) scrollMem.set(id, (bucket = new Map()));
+        bucket.set(k, [sc.scrollLeft, sc.scrollTop]);
+      }
+    }
   };
 
-  const isVis = !!pane && !pane.exiting;
+  const isVis = (!!pane && !pane.exiting && !pane.folded) || !!floatRect;
 
-  // Restore saved scroll on mount (after LRU eviction) and when returning from hidden; snapshot before unmount
+  // Restore saved multi-scroller positions immediately + wait asynchronously via ResizeObserver & MutationObserver for async PDF/log viewers
   useLayoutEffect(() => {
-    const saved = scrollMem.get(id);
-    if (isVis && saved) {
-      const apply = () => {
-        const sc = findScroller();
-        if (sc && (sc.scrollTop !== saved[1] || sc.scrollLeft !== saved[0])) { sc.scrollLeft = saved[0]; sc.scrollTop = saved[1]; }
-      };
-      apply();
-      const t = globalThis.requestAnimationFrame?.(apply);
-      return () => { if (t) cancelAnimationFrame(t); saveScroll(); };
+    const bucket = scrollMem.get(id);
+    if (!isVis || !bucket || !bucket.size) return saveScroll;
+    let userMoved = false, done = false;
+    restoringRef.current = true;
+    const el = hostRef.current;
+    const finish = () => {
+      if (done) return;
+      done = true; restoringRef.current = false;
+      ro?.disconnect(); mo?.disconnect();
+    };
+    const apply = () => {
+      if (userMoved || done) return;
+      let allReady = true;
+      for (const [k, sc] of getScrollers()) {
+        const saved = bucket.get(k);
+        if (!saved) continue;
+        if (sc.scrollLeft !== saved[0] || sc.scrollTop !== saved[1]) { sc.scrollLeft = saved[0]; sc.scrollTop = saved[1]; }
+        if ((saved[1] > 0 && abs(sc.scrollTop - saved[1]) > 2) || (saved[0] > 0 && abs(sc.scrollLeft - saved[0]) > 2)) allReady = false;
+      }
+      if (allReady) finish();
+    };
+    let ro: ResizeObserver | null = null;
+    let mo: MutationObserver | null = null;
+    apply();
+    const rafId = !done ? globalThis.requestAnimationFrame?.(apply) : 0;
+    const stopUser = () => { userMoved = true; finish(); };
+    if (el && !done) {
+      if (typeof ResizeObserver !== 'undefined') {
+        ro = new ResizeObserver(apply);
+        for (const [, sc] of getScrollers()) { ro.observe(sc); if (sc.firstElementChild) ro.observe(sc.firstElementChild); }
+      }
+      if (typeof MutationObserver !== 'undefined') {
+        mo = new MutationObserver(apply);
+        mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+      }
     }
-    return saveScroll;
+    const timer = !done ? setTimeout(finish, 3000) : 0;
+    if (el) {
+      el.addEventListener('wheel', stopUser, { passive: true });
+      el.addEventListener('pointerdown', stopUser, { passive: true });
+      el.addEventListener('touchstart', stopUser, { passive: true });
+    }
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timer) clearTimeout(timer);
+      ro?.disconnect(); mo?.disconnect();
+      if (el) {
+        el.removeEventListener('wheel', stopUser);
+        el.removeEventListener('pointerdown', stopUser);
+        el.removeEventListener('touchstart', stopUser);
+      }
+      const wasRestoring = restoringRef.current;
+      restoringRef.current = false;
+      if (!wasRestoring) saveScroll();
+    };
   }, [id, isVis]);
 
-  // Keep scrollMem up-to-date while scrolling (passive, zero layout cost)
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
-    const onScroll = () => saveScroll();
-    el.addEventListener('scroll', onScroll, { capture: true, passive: true });
-    return () => el.removeEventListener('scroll', onScroll, { capture: true });
+    el.addEventListener('scroll', saveScroll, { capture: true, passive: true });
+    return () => el.removeEventListener('scroll', saveScroll, { capture: true });
   }, [id]);
 
-  // Always keep identical 2-div DOM depth so switching active <-> hidden or tearing off NEVER remounts children!
+  // Identical 2-div DOM depth across active/floating/hidden prevents React unmount/remount
   let st: CSSProperties = HIDDEN_TAB;
   let innerSt: CSSProperties = FULL_INNER;
-  if (pane) {
+  if (floatRect) {
+    st = {
+      position: 'absolute', left: 0, top: 0,
+      width: floatRect.w, height: max(0, floatRect.h - headerHeight),
+      transform: tr(floatRect.x, floatRect.y + headerHeight),
+      transformOrigin: '0 0', overflow: 'hidden', borderBottomLeftRadius: 10, borderBottomRightRadius: 10,
+      zIndex: focused ? 61 : 51,
+      contain: containTabs ? 'layout style paint' : undefined,
+      pointerEvents: shield ? 'none' : undefined,
+    };
+  } else if (pane && !pane.folded) {
     const l = pane.landing, ex = pane.exiting, a = l ? max(gap, 0.4) : gap, fade = 1 - pane.opacity;
     const rad = ex ? 10 * fade : 10 * a;
     const z = ex ? 0 : l ? 30 : focused ? 3 : 2;
     st = {
-      position: 'absolute',
-      left: 0,
-      top: 0,
-      width: pane.w,
-      height: max(0, pane.h - headerHeight),
+      position: 'absolute', left: 0, top: 0,
+      width: pane.w, height: max(0, pane.h - headerHeight),
       transform: tr(pane.x, pane.y + headerHeight * pane.scale, pane.scale),
-      transformOrigin: '0 0',
-      overflow: 'hidden',
-      borderBottomLeftRadius: rad,
-      borderBottomRightRadius: rad,
+      transformOrigin: '0 0', overflow: 'hidden',
+      borderBottomLeftRadius: rad, borderBottomRightRadius: rad,
       zIndex: z,
-      contain: 'layout style paint',
+      contain: containTabs ? 'layout style paint' : undefined,
       pointerEvents: ex || shield ? 'none' : undefined,
       opacity: pane.opacity < 0.999 ? pane.opacity : undefined,
       filter: ex && fade > 0.04 ? `blur(${(fade * 2).toFixed(2)}px)` : undefined,
     };
-    if (pane.moving || gap > 0.002) innerSt = { width: pane.bodyW, height: '100%', overflow: 'hidden' };
+    if (pane.moving || gap > 0.002) innerSt = { width: pane.bodyW, height: max(0, pane.bodyH - headerHeight) || '100%', overflow: 'hidden' };
   }
 
   return h(
@@ -184,7 +273,7 @@ const SplitTabSlot = memo(function SplitTabSlot({
     {
       ref: hostRef,
       'data-sm-tab-slot': id,
-      'data-sm-hidden': !pane ? '' : undefined,
+      'data-sm-hidden': (!pane || pane.folded) && !floatRect ? '' : undefined,
       onPointerDownCapture: isVis ? () => onFocus(id) : undefined,
       style: st,
     },
@@ -193,14 +282,40 @@ const SplitTabSlot = memo(function SplitTabSlot({
 });
 
 export function SplitWorkspace({
-  controller: ctrl, className, style, children, headerHeight = 36, renderPane, renderTab, renderMorphCard, getExternalId, onExternalDrop,
+  controller: ctrl, className, style, children, headerHeight = 36, containTabs = true, renderPane, renderTab, renderMorphCard, getExternalId, onExternalDrop,
 }: SplitWorkspaceProps) {
   const s = useSplitState(ctrl), { drag: d } = s;
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useBox((r) => ctrl.setRect('ws', r)), extId = useRef<string | null>(null);
-  const scrollMem = useRef(new Map<string, [number, number]>()).current;
+  const scrollMem = useRef(new Map<string, ScrollBucket>()).current;
+  const floatGrab = useRef<{ id: string; sx: number; sy: number; r: Rect } | null>(null);
   const fl = active(d.phase), shield = fl || s.activeSeam >= 0, m = d.morph, tabHover = d.hit?.side === 'tab';
   const resolveExt = (e: RDragEvent<HTMLDivElement>) =>
     getExternalId ? getExternalId(e) : e.dataTransfer.getData(MIME) || e.dataTransfer.getData('text/plain') || null;
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (el) wsRoots.set(ctrl, el);
+    return () => { wsRoots.delete(ctrl); };
+  }, [ctrl]);
+
+  // Prune scrollMem entries for permanently deleted items (zero memory leak!)
+  useEffect(() => {
+    if (!scrollMem.size) return;
+    const alive = new Set(s.items);
+    for (const id of listOpenItems(s.tree)) alive.add(id);
+    for (const fid in s.floating) alive.add(fid);
+    for (const k of scrollMem.keys()) if (!alive.has(k)) scrollMem.delete(k);
+  }, [s.items, s.tree, s.floating]);
+
+  // Floating overlay drag movement
+  useEffect(() => winBind('pointermove pointerup pointercancel', (e) => {
+    const g = floatGrab.current;
+    if (!g) return;
+    if (e.type[7] !== 'm') { floatGrab.current = null; return; }
+    const pe = e as PointerEvent;
+    ctrl.moveFloat(g.id, { x: g.r.x + (pe.clientX - g.sx), y: g.r.y + (pe.clientY - g.sy), w: g.r.w, h: g.r.h });
+  }), [ctrl]);
 
   const onDragOver = (e: RDragEvent<HTMLDivElement>) => {
     const id = extId.current ?? resolveExt(e) ?? (e.dataTransfer.types.includes(MIME) ? '__ext__' : null);
@@ -222,7 +337,6 @@ export function SplitWorkspace({
     else ctrl.up();
   };
 
-  // Map active tabId -> its visible PaneRenderState for the flat zero-remount tab pool
   const activePaneByTab = renderTab ? new Map<string, PaneRenderState>() : null;
   if (activePaneByTab) {
     for (let i = 0; i < s.panes.length; i++) {
@@ -231,12 +345,31 @@ export function SplitWorkspace({
     }
   }
 
+  // Convert viewport cardRect to root-local coordinates so transformed ancestors & Shadow DOM never offset the card
+  const localCardRect = (): Rect => {
+    const el = rootRef.current;
+    if (!el) return d.cardRect;
+    const rr = el.getBoundingClientRect();
+    const sx = el.offsetWidth ? rr.width / el.offsetWidth : 1;
+    const sy = el.offsetHeight ? rr.height / el.offsetHeight : 1;
+    return { x: (d.cardRect.x - rr.left) / sx, y: (d.cardRect.y - rr.top) / sy, w: d.cardRect.w / sx, h: d.cardRect.h / sy };
+  };
+
+  const floatIds = Object.keys(s.floating);
+
   return h(
     Ctx.Provider,
     { value: ctrl },
     h(
       'div',
-      { className, style: { position: 'relative', display: 'flex', userSelect: shield ? 'none' : undefined, cursor: fl ? 'grabbing' : undefined, ...style } },
+      {
+        ref: rootRef,
+        className,
+        dir: s.rtl ? 'rtl' : undefined,
+        onPointerDownCapture: () => { lastActiveCtrl = ctrl; },
+        onFocusCapture: () => { lastActiveCtrl = ctrl; },
+        style: { position: 'relative', display: 'flex', userSelect: shield ? 'none' : undefined, cursor: fl ? 'grabbing' : undefined, ...style },
+      },
       children,
       renderPane && h(
         'div',
@@ -256,22 +389,37 @@ export function SplitWorkspace({
             ),
           ),
         ),
-        renderTab && s.mountedTabs.map((tabId) => {
-          const pane = activePaneByTab!.get(tabId) ?? null;
-          const focused = !!pane && !pane.exiting && (pane.id === s.focusedId || pane.tabs.includes(s.focusedId));
+        floatIds.map((fid) => {
+          const r = s.floating[fid], foc = s.focusedId === fid;
+          const fp: PaneRenderState = { id: fid, tabs: [fid], activeTab: fid, x: r.x, y: r.y, w: r.w, h: r.h, scale: 1, opacity: 1, bodyW: r.w, bodyH: r.h, moving: false, landing: false, exiting: false, maximized: false, folded: false, resizing: false };
           return h(
-            SplitTabSlot,
-            { key: tabId, id: tabId, pane, focused, gap: s.gap, headerHeight, shield, scrollMem, onFocus: ctrl.select },
-            renderTab(tabId, { active: !!pane && !pane.exiting, pane }),
+            'div',
+            { key: `float:${fid}`, 'data-sm-float': fid, style: card(r, 10, sh(0.65, 0.12), foc ? 60 : 50) },
+            renderPane(
+              fp,
+              { onPointerDown: onDown((x, y) => { ctrl.select(fid); floatGrab.current = { id: fid, sx: x, sy: y, r }; }), style: TOUCH_NONE },
+              { tabHandleProps: () => ({ onPointerDown: onDown((x, y, e) => { e.stopPropagation(); ctrl.select(fid); floatGrab.current = { id: fid, sx: x, sy: y, r }; }), style: TOUCH_NONE }) },
+            ),
           );
         }),
-        renderSeams(s.seams, s.activeSeam, (i, x, y, ptrId) => { activePtr.set(ctrl, ptrId); ctrl.down('seam', i, x, y); }, ctrl.resetSeam, ctrl.nudgeSeam),
+        renderTab && s.mountedTabs.map((tabId) => {
+          const pane = activePaneByTab!.get(tabId) ?? null;
+          const floatRect = s.floating[tabId] ?? null;
+          const focused = floatRect ? s.focusedId === tabId : !!pane && !pane.exiting && (pane.id === s.focusedId || pane.tabs.includes(s.focusedId));
+          return h(
+            SplitTabSlot,
+            { key: tabId, id: tabId, pane, floatRect, focused, gap: s.gap, headerHeight, shield, containTabs, scrollMem, onFocus: ctrl.select },
+            renderTab(tabId, { active: (!!pane && !pane.exiting) || !!floatRect, pane, floating: !!floatRect }),
+          );
+        }),
+        renderSeams(s.seams, s.activeSeam, (i, x, y, ptrId) => { activePtr.set(ctrl, ptrId); ctrl.down('seam', i, x, y); }, ctrl.resetSeam, ctrl.nudgeSeam, s.rtl),
       ),
       fl && renderMorphCard && d.id !== '__ext__' && !(d.kind === 'tab' && d.phase === 'lifted' && !d.unsplit) && h(
         'div',
-        { 'data-sm-card': '', style: card(d.cardRect, 8 + 4 * m, sh(0.45 + 0.55 * m, 0.08 + 0.04 * m), 9999, undefined, true) },
+        { 'data-sm-card': '', style: card(localCardRect(), 8 + 4 * m, sh(0.45 + 0.55 * m, 0.08 + 0.04 * m), 9999, undefined, true) },
         renderMorphCard(d.id!, s),
       ),
+      h('div', { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true', style: SR_ONLY }, s.announcement),
     ),
   );
 }
@@ -335,8 +483,8 @@ export function SplitPane({ pane: p, gap = 0, focused = false, shield = false, c
   else if (shield) st.pointerEvents = 'none';
   return h(
     'div',
-    { 'data-sm-pane': p.id, 'data-sm-exiting': ex ? '' : undefined, style: st },
-    h('div', { style: { width: p.moving || gap > 0.002 ? p.bodyW : '100%', height: '100%' } }, children),
+    { 'data-sm-pane': p.id, 'data-sm-exiting': ex ? '' : undefined, 'data-sm-folded': p.folded ? '' : undefined, style: st },
+    h('div', { style: { width: p.moving || gap > 0.002 ? (p.bodyW || '100%') : '100%', height: p.moving || gap > 0.002 ? (p.bodyH || '100%') : '100%' } }, children),
   );
 }
 

@@ -6,6 +6,7 @@ import {
   SplitWorkspace,
   listOpenItems,
   listPanes,
+  resourceIdOf,
   useSplitSelector,
   useSplitState,
   useSplitWorkspace,
@@ -32,7 +33,8 @@ import { PdfViewer } from './PdfViewer';
 const BASE_ITEMS = Object.fromEntries(ALL_ITEMS.map((item) => [item.id, item])) as Record<string, WorkspaceItem>;
 
 function getItem(id: string): WorkspaceItem {
-  if (BASE_ITEMS[id]) return BASE_ITEMS[id];
+  const base = resourceIdOf(id);
+  if (BASE_ITEMS[base]) return base === id ? BASE_ITEMS[base] : { ...BASE_ITEMS[base], id };
   return { id, title: `${id}.md`, folder: 'notes', kind: 'doc' };
 }
 
@@ -93,9 +95,10 @@ const PaneBody = memo(function PaneBody({
   noteText?: string;
   onNoteChange?: (id: string, value: string) => void;
 }) {
-  if (id === 'spec-pdf') return <PdfViewer />;
+  const base = resourceIdOf(id);
+  if (base === 'spec-pdf') return <PdfViewer />;
 
-  if (!BASE_ITEMS[id]) {
+  if (!BASE_ITEMS[base]) {
     return (
       <div className="pane-body" data-sm-scroll="">
         <textarea
@@ -109,7 +112,7 @@ const PaneBody = memo(function PaneBody({
     );
   }
 
-  if (id === 'proration') {
+  if (base === 'proration') {
     return (
       <div className="pane-body" data-sm-scroll="">
         <div className="code-block">
@@ -130,7 +133,7 @@ const PaneBody = memo(function PaneBody({
     );
   }
 
-  if (id === 'release') {
+  if (base === 'release') {
     return (
       <div className="pane-body" data-sm-scroll="">
         <div className="doc-view">
@@ -172,7 +175,7 @@ const PaneBody = memo(function PaneBody({
     );
   }
 
-  if (id === 'diff') {
+  if (base === 'diff') {
     return (
       <div className="pane-body" data-sm-scroll="">
         <div className="diff-block">
@@ -189,7 +192,7 @@ const PaneBody = memo(function PaneBody({
     );
   }
 
-  if (id === 'server') {
+  if (base === 'server') {
     return (
       <div className="pane-body" data-sm-scroll="">
         <div className="log-block">
@@ -204,7 +207,7 @@ const PaneBody = memo(function PaneBody({
     );
   }
 
-  const lines = id === 'webhook' ? WEBHOOK_LINES : SQL_LINES;
+  const lines = base === 'webhook' ? WEBHOOK_LINES : SQL_LINES;
   return (
     <div className="pane-body" data-sm-scroll="">
       <div className="code-block">
@@ -222,6 +225,7 @@ const PaneBody = memo(function PaneBody({
 function PaneChrome({
   pane,
   focused,
+  isFloating,
   pinnedSet,
   canClose,
   canMaximize,
@@ -231,12 +235,14 @@ function PaneChrome({
   onClose,
   onPin,
   onMaximize,
+  onDock,
   onNewTab,
   handleProps,
   helpers,
 }: {
-  pane: Pick<PaneRenderState, 'id' | 'tabs' | 'activeTab' | 'maximized'>;
+  pane: Pick<PaneRenderState, 'id' | 'tabs' | 'activeTab' | 'maximized'> & { folded?: boolean };
   focused: boolean;
+  isFloating?: boolean;
   pinnedSet: Set<string>;
   canClose: boolean;
   canMaximize: boolean;
@@ -246,11 +252,26 @@ function PaneChrome({
   onClose?: (id: string) => void;
   onPin?: (id: string) => void;
   onMaximize?: () => void;
+  onDock?: () => void;
   onNewTab?: () => void;
   handleProps?: PaneHandleProps;
   helpers?: PaneHelpers;
 }) {
   const activeItem = getItem(pane.activeTab);
+
+  if (pane.folded) {
+    return (
+      <button
+        type="button"
+        className="pane-folded-strip"
+        title={`Unfold ${activeItem.title}`}
+        onClick={() => onSelect?.(pane.activeTab)}
+      >
+        <FileIcon kind={activeItem.kind} className="pane-tab-icon" />
+        <span className="pane-folded-label">{activeItem.title}</span>
+      </button>
+    );
+  }
 
   return (
     <div className="pane-shell">
@@ -350,31 +371,49 @@ function PaneChrome({
         </div>
 
         <div className="pane-actions">
-          {canMaximize && onMaximize && (
+          {isFloating && onDock ? (
             <button
               type="button"
-              className={`pane-btn ${pane.maximized ? 'is-active' : ''}`}
-              aria-label={pane.maximized ? 'Restore pane' : `Maximize ${activeItem.title}`}
-              title={pane.maximized ? 'Restore (Esc)' : 'Maximize'}
+              className="pane-btn"
+              aria-label={`Dock ${activeItem.title}`}
+              title="Dock back into workspace"
               onPointerDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
-              onClick={onMaximize}
+              onClick={onDock}
             >
-              {pane.maximized ? (
-                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
-                  <path d="M4.5 2v2.5H2M7.5 10V7.5H10" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              ) : (
-                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
-                  <path d="M2.5 5V2.5H5M9.5 7v2.5H7" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              )}
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
+                <rect x="2" y="2.5" width="8" height="7" rx="1.2" />
+                <path d="M6 2.5v7" />
+              </svg>
             </button>
+          ) : (
+            canMaximize &&
+            onMaximize && (
+              <button
+                type="button"
+                className={`pane-btn ${pane.maximized ? 'is-active' : ''}`}
+                aria-label={pane.maximized ? 'Restore pane' : `Maximize ${activeItem.title}`}
+                title={pane.maximized ? 'Restore (Esc)' : 'Maximize'}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={onMaximize}
+              >
+                {pane.maximized ? (
+                  <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
+                    <path d="M4.5 2v2.5H2M7.5 10V7.5H10" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                ) : (
+                  <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
+                    <path d="M2.5 5V2.5H5M9.5 7v2.5H7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </button>
+            )
           )}
         </div>
       </div>
       {inlineBody &&
-        (pane.activeTab === 'spec-pdf' ? (
+        (resourceIdOf(pane.activeTab) === 'spec-pdf' ? (
           <div className="pane-body">
             <div className="doc-view">
               <h1>Billing Specification v2.4</h1>
@@ -555,19 +594,21 @@ export function App() {
   const pinnedSet = new Set(state.pinned);
 
   useEffect(() => {
-    if (isCapture) window.__smCtrl = controller;
+    const expose = isCapture || window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    if (expose) window.__smCtrl = controller;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey) return;
       if (e.key === ']' || e.key === '[') { e.preventDefault(); controller.cycleTab(e.key === ']' ? 1 : -1); }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); controller.focusDirection('left'); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); controller.focusDirection('right'); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); controller.focusDirection('up'); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); controller.focusDirection('down'); }
+      else if (e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); controller.duplicate(controller.getState().focusedId); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? controller.movePane('left') : controller.focusDirection('left'); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); e.shiftKey ? controller.movePane('right') : controller.focusDirection('right'); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); e.shiftKey ? controller.movePane('up') : controller.focusDirection('up'); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); e.shiftKey ? controller.movePane('down') : controller.focusDirection('down'); }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
-      if (isCapture) delete window.__smCtrl;
+      if (expose) delete window.__smCtrl;
     };
   }, [controller, isCapture]);
 
@@ -582,22 +623,27 @@ export function App() {
       controller={controller}
       className="app-root"
       headerHeight={36}
-      renderPane={(pane, handleProps, helpers) => (
-        <PaneChrome
-          pane={pane}
-          focused={pane.id === state.focusedId || pane.tabs.includes(state.focusedId)}
-          pinnedSet={pinnedSet}
-          canClose={openItemCount > 1}
-          canMaximize={openPaneCount > 1 || pane.maximized}
-          onSelect={(id) => controller.select(id)}
-          onClose={(id) => controller.close(id)}
-          onPin={(id) => controller.pin(id)}
-          onMaximize={() => controller.maximize(pane.id)}
-          onNewTab={() => addNewTab(pane.id)}
-          handleProps={handleProps}
-          helpers={helpers}
-        />
-      )}
+      renderPane={(pane, handleProps, helpers) => {
+        const isFloating = !!state.floating[pane.id];
+        return (
+          <PaneChrome
+            pane={pane}
+            focused={pane.id === state.focusedId || pane.tabs.includes(state.focusedId)}
+            isFloating={isFloating}
+            pinnedSet={pinnedSet}
+            canClose={isFloating || openItemCount > 1}
+            canMaximize={!isFloating && (openPaneCount > 1 || pane.maximized)}
+            onSelect={(id) => controller.select(id)}
+            onClose={(id) => controller.close(id)}
+            onPin={(id) => controller.pin(id)}
+            onMaximize={() => controller.maximize(pane.id)}
+            onDock={() => controller.dockPane(pane.id)}
+            onNewTab={isFloating ? undefined : () => addNewTab(pane.id)}
+            handleProps={handleProps}
+            helpers={helpers}
+          />
+        );
+      }}
       renderTab={(id) => (
         <PaneBody
           id={id}

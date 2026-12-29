@@ -3,9 +3,9 @@ import { resolve } from 'node:path';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
 
 const LIMITS = {
-  'dist/index.js': 14.5 * 1024, // <= 14.5 KB gzipped (Full React suite + zero-remount LRU tab pool + scroll memory + iframe shield)
-  'dist/core.js': 10 * 1024,    // <= 10 KB gzipped (Headless engine + LRU + pin + spatial focus + right/no-sidebar + minW solver)
-  'dist/group.js': 4 * 1024,    // <= 4 KB gzipped (Standalone Allotment / react-resizable-panels drop-in with SSR + pixel defaultSize)
+  'dist/index.js': 17.5 * 1024, // <= 17.5 KB gzipped (Full React suite + zero-remount LRU + async multi-scroll + floating panes + RTL + a11y)
+  'dist/core.js': 12.0 * 1024,  // <= 12 KB gzipped (Headless engine + fixed ultrawide + auto-fold + duplicate + movePane + float + migrate)
+  'dist/group.js': 4.0 * 1024,  // <= 4 KB gzipped (Standalone Allotment / react-resizable-panels drop-in with SSR + pixel defaultSize)
 };
 
 let failed = false;

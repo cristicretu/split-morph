@@ -48,6 +48,7 @@ export function renderSeams(
   onStart: (i: number, x: number, y: number, pointerId: number) => void,
   onReset: (i: number) => void,
   onNudge: (i: number, delta: number) => void,
+  rtl = false,
 ) {
   return seams.map((sm, i) => {
     const row = sm.dir === 'row', len = sm.b - sm.a, pct = Math.round(((sm.pos - sm.from) / max(1, sm.total)) * 100);
@@ -65,9 +66,9 @@ export function renderSeams(
         onPointerDown: onDown((x, y, e) => onStart(i, x, y, e.pointerId)),
         onDoubleClick: () => onReset(i),
         onKeyDown: (e: RKeyboardEvent<HTMLDivElement>) => {
-          const step = e.shiftKey ? 8 : 28, k = e.key;
+          const step = e.shiftKey ? 8 : 28, k = e.key, sign = rtl ? -1 : 1;
           if (k === 'Enter' || k === ' ') { e.preventDefault(); onReset(i); }
-          else if (row && (k === 'ArrowLeft' || k === 'ArrowRight')) { e.preventDefault(); onNudge(i, k === 'ArrowRight' ? step : -step); }
+          else if (row && (k === 'ArrowLeft' || k === 'ArrowRight')) { e.preventDefault(); onNudge(i, (k === 'ArrowRight' ? step : -step) * sign); }
           else if (!row && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); onNudge(i, k === 'ArrowDown' ? step : -step); }
         },
         style: box({ x: row ? sm.pos - 4 : sm.a, y: row ? sm.a : sm.pos - 4, w: row ? 9 : len, h: row ? len : 9 }, { cursor: row ? 'col-resize' : 'row-resize', zIndex: 20 - sm.path.length, touchAction: 'none', outline: 'none' }),

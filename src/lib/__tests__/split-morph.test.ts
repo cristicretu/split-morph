@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
+  adaptFixedResize,
   addTabToPane,
   createAim,
   createBranch,
@@ -18,6 +19,7 @@ import {
   resetDivider,
   resizeDivider,
   resizeDividerWithSnap,
+  resourceIdOf,
   setActiveTab,
   solveMiniMap,
   solveTree,
@@ -846,11 +848,223 @@ describe('DnD parity: universal external drag-in bridge', () => {
   });
 });
 
-describe('bundle size proof gate (<= 14.5 KB full / <= 10 KB core / <= 4 KB group gzipped)', () => {
-  it('proves dist/index.js <= 14.5 KB, dist/core.js <= 10 KB, and dist/group.js <= 4 KB gzipped', () => {
+describe('Production IDE edge cases: fixed ultrawide, auto-fold, duplicate, movePane, float/dock, migrate, RTL, bodyH & savedW', () => {
+  it('keeps fixed: true panes at exact pixel width on ultrawide viewport resize while flex siblings absorb delta', () => {
+    const two = insertPane(createLeaf('sidebar', 260), 'sidebar', 'editor', 'right');
+    const cons = { sidebar: { fixed: true, minW: 180 }, editor: { minW: 200 } };
+    const prev = solveTree(two, 1000, 700, cons);
+    // Start at 1000px with sidebar 260px, editor 740px -> grow to 2560px ultrawide!
+    const sized = resizeDividerWithSnap(two, prev, 0, 260 - prev.rects.sidebar.w, true, cons).tree;
+    const lay1000 = solveTree(sized, 1000, 700, cons);
+    expect(lay1000.rects.sidebar.w).toBeCloseTo(260, 1);
+
+    const adapted = adaptFixedResize(sized, lay1000, 2560, 1440, cons);
+    const lay2560 = solveTree(adapted, 2560, 1440, cons);
+    expect(lay2560.rects.sidebar.w).toBeCloseTo(260, 1);
+    expect(lay2560.rects.editor.w).toBeCloseTo(2300, 1);
+
+    // Works live through SplitController.setRect('ws', ...)
+    const ctrl = createSplitController({ items: ['sidebar', 'editor'], initialTree: sized, constraints: cons, manualClock: true });
+    ctrl.setRect('ws', { x: 0, y: 0, w: 1000, h: 700 });
+    expect(ctrl.getState().panes.find((p) => p.id === 'sidebar')!.w).toBeCloseTo(260, 1);
+    ctrl.setRect('ws', { x: 0, y: 0, w: 2200, h: 900 });
+    expect(ctrl.getState().panes.find((p) => p.id === 'sidebar')!.w).toBeCloseTo(260, 1);
+    expect(ctrl.getState().panes.find((p) => p.id === 'editor')!.w).toBeCloseTo(1940, 1);
+  });
+
+  it('auto-folds non-focused panes into 36px strips on extreme narrow viewports and unfolds on focus', () => {
+    let t: SplitTree = createLeaf('a');
+    t = insertPane(t, 'a', 'b', 'right');
+    t = insertPane(t, 'b', 'c', 'right');
+    t = insertPane(t, 'c', 'd', 'right');
+    const cons = { a: { minW: 160 }, b: { minW: 160 }, c: { minW: 160 }, d: { minW: 160 } };
+
+    // 4 panes needing 640px squeezed into 300px with 'a' focused -> b,c,d fold to 36px strips!
+    const layA = solveTree(t, 300, 600, cons, 'a');
+    expect(layA.folded).toEqual(['d', 'c', 'b']);
+    expect(layA.rects.a.w).toBeCloseTo(300 - 3 * 36, 1);
+    expect(layA.rects.d.w).toBe(36);
+
+    // Focusing 'd' unfolds 'd' and folds non-focused panes instead
+    const layD = solveTree(t, 300, 600, cons, 'd');
+    expect(layD.folded).not.toContain('d');
+    expect(layD.rects.d.w).toBeCloseTo(300 - 3 * 36, 1);
+  });
+
+  it('duplicates the same file across splits with unique IDs and resourceIdOf() base mapping', () => {
+    expect(resourceIdOf('spec-pdf')).toBe('spec-pdf');
+    expect(resourceIdOf('spec-pdf#2')).toBe('spec-pdf');
+    expect(resourceIdOf('spec-pdf#42')).toBe('spec-pdf');
+
+    const ctrl = createSplitController({ items: ['spec-pdf', 'notes'], manualClock: true });
+    ctrl.setRect('ws', { x: 0, y: 0, w: 1000, h: 700 });
+    const dup1 = ctrl.duplicate('spec-pdf', { side: 'right' });
+    const dup2 = ctrl.duplicate(dup1, { side: 'bottom' });
+    expect(dup1).toBe('spec-pdf#2');
+    expect(dup2).toBe('spec-pdf#3');
+    expect(resourceIdOf(dup2)).toBe('spec-pdf');
+    expect(listPanes(ctrl.getState().tree)).toEqual(['spec-pdf', 'spec-pdf#2', 'spec-pdf#3']);
+  });
+
+  it('supports keyboard movePane(), floating overlay floatPane/moveFloat/dockPane, and aria-live announcements', () => {
+    const ctrl = createSplitController({ items: ['a', 'b', 'c'], manualClock: true });
+    ctrl.setRect('ws', { x: 0, y: 0, w: 960, h: 720 });
+    ctrl.addPane('b', { target: 'a', side: 'right' });
+    ctrl.select('a');
+    advance(ctrl, 40);
+
+    // Keyboard movePane('right') swaps 'a' and 'b'
+    expect(ctrl.movePane('right')).toBe(true);
+    advance(ctrl, 40);
+    expect(listPanes(ctrl.getState().tree)).toEqual(['b', 'a']);
+    expect(ctrl.getState().announcement).toContain('Moved');
+
+    // Float 'a' -> verify floating state, clamped moveFloat, mountedTabs inclusion, and dockPane back
+    ctrl.floatPane('a', { x: 100, y: 80, w: 420, h: 300 });
+    advance(ctrl, 40);
+    expect(listPanes(ctrl.getState().tree)).toEqual(['b']);
+    expect(ctrl.getState().floating.a).toEqual({ x: 100, y: 80, w: 420, h: 300 });
+    expect(ctrl.getState().mountedTabs).toContain('a');
+
+    // Clamps off-screen moves so header stays reachable
+    ctrl.moveFloat('a', { x: 5000, y: -200, w: 420, h: 300 });
+    expect(ctrl.getState().floating.a.x).toBeLessThanOrEqual(960 - 80);
+    expect(ctrl.getState().floating.a.y).toBeGreaterThanOrEqual(0);
+
+    // Dock back into split tree
+    ctrl.dockPane('a', { side: 'bottom' });
+    advance(ctrl, 40);
+    expect(ctrl.getState().floating.a).toBeUndefined();
+    expect(listPanes(ctrl.getState().tree)).toEqual(['b', 'a']);
+    expect(ctrl.getState().announcement).toContain('Docked');
+  });
+
+  it('migrates legacy snapshots, prunes stale panel IDs, remembers weight on collapse/expand, and fires onResizeEnd + bodyH', () => {
+    const store = new Map<string, string>();
+    const prevLS = (globalThis as { localStorage?: unknown }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) },
+    });
+    try {
+      // Legacy v0 snapshot containing removed panel 'dead-panel'
+      store.set('sm-mig', JSON.stringify({
+        legacy: true,
+        items: ['a', 'dead-panel', 'b'],
+        tree: insertPane(createLeaf('dead-panel'), 'dead-panel', 'b', 'right'),
+      }));
+      const resizeEnds: Array<Record<string, Rect>> = [];
+      const ctrl = createSplitController({
+        items: ['a', 'b', 'c'],
+        storageKey: 'sm-mig',
+        migrate: (raw) => {
+          const r = raw as { legacy?: boolean; items?: string[]; tree?: SplitTree } | null;
+          if (!r?.legacy) return null;
+          return { v: 1, items: r.items ?? [], tree: r.tree ?? null, focusedId: 'dead-panel', maximizedId: null, constraints: {} };
+        },
+        onResizeEnd: (rects) => resizeEnds.push(rects),
+        manualClock: true,
+      });
+      // 'dead-panel' pruned cleanly, 'c' added, focused falls back to valid open leaf 'b'
+      expect(ctrl.getState().items).toEqual(['a', 'b', 'c']);
+      expect(listOpenItems(ctrl.getState().tree)).toEqual(['b']);
+      expect(ctrl.getState().focusedId).toBe('b');
+
+      // Weight memory across collapse/expand + bodyH & onResizeEnd
+      ctrl.setRect('ws', { x: 0, y: 0, w: 1000, h: 600 });
+      ctrl.addPane('a', { target: 'b', side: 'left' });
+      advance(ctrl, 60);
+      ctrl.nudgeSeam(0, -150); // 'a' becomes 350px, 'b' 650px
+      advance(ctrl, 60);
+      expect(ctrl.getState().panes.find((p) => p.id === 'a')!.w).toBeCloseTo(350, 1);
+      expect(ctrl.getState().panes.find((p) => p.id === 'a')!.bodyH).toBeCloseTo(600, 1);
+      expect(resizeEnds.length).toBeGreaterThan(0);
+
+      ctrl.setVisible('a', false);
+      advance(ctrl, 60);
+      expect(ctrl.getState().panes.map((p) => p.id)).toEqual(['b']);
+
+      ctrl.setVisible('a', true);
+      advance(ctrl, 60);
+      expect(ctrl.getState().panes.find((p) => p.id === 'a')!.w).toBeCloseTo(350, 1);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevLS });
+    }
+  });
+
+  it('mirrors horizontal drop zones cleanly in RTL mode', () => {
+    const t = createLeaf('a');
+    const ltrAim = createAim(t, 'b', 900, 600, 'swap', false, undefined, false);
+    const rtlAim = createAim(t, 'b', 900, 600, 'swap', false, undefined, true);
+    // Pointer near physical left edge (x = 40) -> LTR drops 'left', RTL drops 'right'
+    expect(hitTestDropTarget(ltrAim, 40, 300).side).toBe('left');
+    expect(hitTestDropTarget(rtlAim, 40, 300).side).toBe('right');
+    // Pointer near physical right edge (x = 860) -> LTR drops 'right', RTL drops 'left'
+    expect(hitTestDropTarget(ltrAim, 860, 300).side).toBe('right');
+    expect(hitTestDropTarget(rtlAim, 860, 300).side).toBe('left');
+  });
+
+  it('survives 50,000 randomized operations across all features with zero blank states and bounded LRU', () => {
+    const baseItems = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const ctrl = createSplitController({
+      items: baseItems,
+      centerAction: 'tab',
+      maxMountedTabs: 5,
+      manualClock: true,
+    });
+    ctrl.setRect('sb', { x: 0, y: 0, w: 240, h: 720 });
+    ctrl.setRect('ws', { x: 240, y: 0, w: 960, h: 720 });
+
+    let seed = 0x51a7f00d;
+    const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const pick = <T,>(arr: T[]) => arr[Math.floor(rnd() * arr.length)];
+    const sides = ['left', 'right', 'top', 'bottom', 'tab'] as const;
+    const dirs = ['left', 'right', 'up', 'down'] as const;
+
+    for (let step = 0; step < 50_000; step++) {
+      const st = ctrl.getState();
+      const open = listOpenItems(st.tree);
+      const floats = Object.keys(st.floating);
+      const op = Math.floor(rnd() * 14);
+
+      if (op === 0) ctrl.select(pick(baseItems));
+      else if (op === 1) ctrl.addPane(pick(baseItems), { side: pick([...sides]) });
+      else if (op === 2 && open.length > 1) ctrl.close(pick(open));
+      else if (op === 3 && open.length > 0) ctrl.maximize(pick(open));
+      else if (op === 4) ctrl.undo();
+      else if (op === 5) ctrl.cancel();
+      else if (op === 6 && open.length < 4 && st.items.length < 12) ctrl.duplicate(pick(open.length ? open : baseItems), { side: pick([...sides]) });
+      else if (op === 7) ctrl.movePane(pick([...dirs]));
+      else if (op === 8) ctrl.focusDirection(pick([...dirs]));
+      else if (op === 9 && open.length > 1 && floats.length < 2) ctrl.floatPane(pick(open));
+      else if (op === 10 && floats.length > 0) ctrl.dockPane(pick(floats), { side: pick([...sides]) });
+      else if (op === 11 && st.seams.length > 0) ctrl.nudgeSeam(Math.floor(rnd() * st.seams.length), (rnd() - 0.5) * 120);
+      else if (op === 12) ctrl.setRect('ws', { x: 240, y: 0, w: 280 + Math.floor(rnd() * 1200), h: 400 + Math.floor(rnd() * 600) });
+      else if (op === 13 && floats.length > 0) ctrl.close(pick(floats));
+
+      if (step % 10 === 0) ctrl.step(1 / 60);
+
+      const after = ctrl.getState();
+      // Invariant 1: Workspace can NEVER become blank
+      expect(after.tree, `blank tree at step ${step}`).not.toBeNull();
+      const visiblePanes = after.panes.filter((p) => !p.exiting);
+      expect(visiblePanes.length, `0 visible panes at step ${step}`).toBeGreaterThan(0);
+      // Invariant 2: Every non-exiting pane has finite positive geometry
+      for (const p of visiblePanes) {
+        expect(Number.isFinite(p.x) && Number.isFinite(p.y) && p.w > 0 && p.h > 0).toBe(true);
+      }
+      // Invariant 3: Mounted tab pool is always bounded by max(5, activeVisibleTabs)
+      const activeCount = listPanes(after.tree).length + Object.keys(after.floating).length + after.panes.filter((p) => p.exiting).length;
+      expect(after.mountedTabs.length).toBeLessThanOrEqual(Math.max(5, activeCount));
+    }
+  });
+});
+
+describe('bundle size proof gate (<= 17.5 KB full / <= 12 KB core / <= 4 KB group gzipped)', () => {
+  it('proves dist/index.js <= 17.5 KB, dist/core.js <= 12 KB, and dist/group.js <= 4 KB gzipped', () => {
     const limits: Record<string, number> = {
-      'dist/index.js': 14.5 * 1024,
-      'dist/core.js': 10 * 1024,
+      'dist/index.js': 17.5 * 1024,
+      'dist/core.js': 12 * 1024,
       'dist/group.js': 4 * 1024,
     };
     for (const [rel, cap] of Object.entries(limits)) {
