@@ -1,29 +1,13 @@
+<img src=".github/header.webp" alt="split-morph. Drag a sidebar row into a live split pane." width="100%">
+
 # split-morph
 
-Docking workspaces, multi-tab groups, zero-remount LRU tab retention, floating overlay panes, resizable split panels, and bidirectional sidebar-to-pane drag physics in one zero-dependency TypeScript + React package — **3.91 KB** gzipped for standalone split panels, **17.14 KB** gzipped for the full suite.
+[![CI](https://github.com/cristicretu/split-morph/actions/workflows/ci.yml/badge.svg)](https://github.com/cristicretu/split-morph/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@cristicretu/split-morph)](https://www.npmjs.com/package/@cristicretu/split-morph)
 
-Replaces Dockview, Allotment, `react-resizable-panels`, and custom DnD glue in a single package with critically-damped springs and zero layout reflow during drag.
+Bidirectional sidebar-row to live-split-pane drag physics, zero-remount LRU tab groups, floating overlay panes, and resizable split panels in one zero-dependency TypeScript + React package.
 
-## What's Inside
-
-- **Zero-Remount LRU Tab Pool & Async Multi-Scroller Memory (`renderTab` + `maxMountedTabs`):** Keep heavy viewers (PDF.js canvases, Monaco editors, iframes, WebGL) mounted in a flat keyed layer across tab switches, pane tear-offs, floating overlays, and cross-pane docking — **0 React remounts**. Inactive tabs within `maxMountedTabs` hide via `content-visibility: hidden` + `contain: strict` (`0ms` layout/paint); evicted tabs snapshot and asynchronously restore multiple keyed `[data-sm-scroll="..."]` containers (waiting via `ResizeObserver`/`MutationObserver` for delayed PDF/virtualized heights, aborting immediately on user scroll) and prune deleted items automatically. Opt out of paint containment with `containTabs={false}` for overflowing popovers.
-- **First-Class Tabs, Duplication & Floating Panes:** In-bar horizontal tab reorder, vertical tear-off into a live morph card (root-local positioning immune to transformed ancestors & Shadow DOM), exact cursor-index tab-bar docking, `duplicate(id)` + `resourceIdOf(id)` for side-by-side instances of the same file with independent scroll, `floatPane()` / `moveFloat()` / `dockPane()` for picture-in-picture overlay panes, pinned tabs (`pin()`), `onBeforeClose` unsaved-changes guard, keyboard `focusDirection()` + `movePane()` + `cycleTab()`, `Escape` (`defaultPrevented`-safe & multi-workspace-scoped), `aria-live="polite"` announcements, `rtl` (`dir="rtl"`) mirroring, `toJSON()` / `fromJSON()`, and SSR-safe `storageKey` hydration with `migrate` + `pruneStaleIds`.
-- **Responsive Ultrawide, Auto-Fold & Rest Callbacks:** `fixed: true` panes keep exact pixel width on ultrawide resize while flex siblings absorb the delta; extreme narrow viewports auto-fold non-focused panes into `36px` strips (`pane.folded`) that unfold on focus; `setVisible` / `snap` remember collapsed weights; `bodyW` / `bodyH` lock content dimensions during spring slides while `pane.resizing` + debounced `onResizeEnd` let `xterm.js` / Monaco relayout once at rest.
-- **Standalone Resizable Split Panels (`@cristicretu/split-morph/group` — 3.91 KB gz):** Drop-in declarative `<SplitGroup>` + `<SplitPanel>` with pixel `defaultSize` + flex remainder, SSR-safe first paint, per-pane `minSize` / `maxSize`, Allotment-style `snap`-to-collapse (with controlled `visible` reopen), magnetic `1/2` / `1/3` / `2/3` divider stops, double-click reset, iframe drag shield, multi-touch `pointerId` isolation, and keyboard-accessible ARIA separators.
-- **Bidirectional Sidebar ↔ Pane Morph:** Supports left sidebars, right sidebars, scrollable sidebars (live row rect sync), and sidebar-less pure docking workspaces.
-- **Universal DnD:** PointerEvent mouse/touch/pen support with iframe drag shield and `contentEditable` `⌘Z` protection, built-in native HTML5 Drag & Drop (`text/split-morph`), and `controller.dragExternal(id, x, y)` for `@dnd-kit` or custom sensors.
-
-## Bundle Size
-
-| Library / Entry | Gzipped | Brotli | Dependencies |
-| :--- | ---: | ---: | :--- |
-| **`@cristicretu/split-morph/group` (`<SplitGroup>`)** | **3.91 KB** | **3.56 KB** | **0** |
-| **`@cristicretu/split-morph/core` (headless)** | **11.46 KB** | **10.46 KB** | **0** |
-| **`@cristicretu/split-morph` (full React suite)** | **17.14 KB** | **15.48 KB** | **0** |
-| `react-resizable-panels` | ~10 KB | — | 0 |
-| `allotment` | ~14 KB | — | 1+ |
-| `@dnd-kit/core` + `sortable` | ~16 KB | — | 2+ |
-| `dockview` | ~45 KB | — | 0 |
+Drag any row across the sidebar edge and watch it morph into a floating live pane while existing panes step back (`0.93x`) and slide apart with zero DOM text reflow. Drag any pane back into the sidebar to morph it back into a row.
 
 ## Install
 
@@ -31,7 +15,32 @@ Replaces Dockview, Allotment, `react-resizable-panels`, and custom DnD glue in a
 npm install @cristicretu/split-morph
 ```
 
-## Zero-Remount Docking Workspace (PDF / Heavy Viewers + LRU + Morph)
+**Agent skill:**
+
+```bash
+npx skills add cristicretu/split-morph
+```
+
+## Three entry points
+
+| Entry | Gzip | Brotli | Dependencies | Use when |
+| :--- | ---: | ---: | ---: | :--- |
+| **`@cristicretu/split-morph/group`** | **3.91 KB** | **3.56 KB** | **0** | Drop-in declarative `<SplitGroup>` + `<SplitPanel>` (replaces Allotment / `react-resizable-panels`) |
+| **`@cristicretu/split-morph/core`** | **11.46 KB** | **10.46 KB** | **0** | Headless binary split tree, critically-damped springs, LRU state, serialization, external DnD bridge |
+| **`@cristicretu/split-morph`** | **17.18 KB** | **15.51 KB** | **0** | Full React workspace with sidebar ↔ pane morph, zero-remount tab pool, floating panes, RTL, and a11y |
+
+Compare with stitching separate packages together:
+
+| Library | Gzip | Dependencies |
+| :--- | ---: | ---: |
+| `react-resizable-panels` | ~10 KB | 0 |
+| `allotment` | ~14 KB | 1+ |
+| `@dnd-kit/core` + `sortable` | ~16 KB | 2+ |
+| `dockview` | ~45 KB | 0 |
+
+## Quick start: Docking workspace
+
+Pass `renderTab` so heavy viewers (PDF.js canvases, Monaco editors, terminals, iframes) live in a flat keyed layer and **never remount** across tab switches, pane splits, tear-offs, or floating overlays:
 
 ```tsx
 import {
@@ -45,12 +54,13 @@ import {
 
 export function App() {
   const ctrl = useSplitWorkspace({
-    items: ['spec.pdf', 'notes.md', 'diff.ts'],
+    items: ['proration.ts', 'invoice-spec.pdf', 'release-notes.md'],
     centerAction: 'tab',
-    maxMountedTabs: 5,        // bounded LRU; older hidden tabs evict + snapshot scrollTop
-    storageKey: 'my-layout',  // optional localStorage persistence
-    ssr: true,                // defer storage/matchMedia hydration until mount
+    maxMountedTabs: 5,        // bounded LRU; older hidden tabs evict cleanly
+    storageKey: 'workspace',  // optional localStorage persistence
+    ssr: true,                // defer storage, matchMedia & dir="rtl" reads until mount
     onTabEvict: (id) => releaseViewerMemory(id),
+    onResizeEnd: (rects) => terminal.fit(rects),
   });
   const state = useSplitState(ctrl);
 
@@ -68,13 +78,12 @@ export function App() {
           ))}
         </header>
       )}
-      // Flat keyed content layer: tearing a tab into a new split NEVER remounts it!
       renderTab={(id) => (
         <div data-sm-scroll="" style={{ height: '100%', overflow: 'auto' }}>
-          <MyHeavyViewer id={id} />
+          <DocumentViewer id={id} />
         </div>
       )}
-      renderMorphCard={(id, s) => <div>{id} ({Math.round(s.drag.morph * 100)}%)</div>}
+      renderMorphCard={(id, s) => <PreviewCard id={id} morph={s.drag.morph} />}
     >
       <SplitSidebar style={{ width: 240 }}>
         <SplitMiniMap tree={state.shownTree} focusedId={state.focusedId} />
@@ -89,7 +98,7 @@ export function App() {
 }
 ```
 
-## Standalone Resizable Panels (`3.91 KB` gzipped)
+## Standalone resizable panels (`3.91 KB` gzipped)
 
 ```tsx
 import { SplitGroup, SplitPanel } from '@cristicretu/split-morph/group';
@@ -100,7 +109,7 @@ export function EditorLayout() {
       <SplitPanel id="nav" defaultSize={240} minSize={160} maxSize={420} snap>
         Navigation
       </SplitPanel>
-      <SplitPanel id="main" minSize={320}>
+      <SplitPanel id="editor" minSize={320}>
         Editor
       </SplitPanel>
       <SplitPanel id="inspector" defaultSize={280} minSize={180} snap>
@@ -111,15 +120,43 @@ export function EditorLayout() {
 }
 ```
 
+## Built for real editor edge cases
+
+- **Zero text reflow mid-slide:** Panes animate via GPU `transform: translate3d` while locking inner `bodyW` and `bodyH` to resting dimensions.
+- **Zero-remount LRU tab pool & async multi-scroller restore:** Inactive tabs within `maxMountedTabs` hide with `content-visibility: hidden` + `contain: strict` (`0 ms` layout/paint). Evicted tabs snapshot all keyed `[data-sm-scroll="..."]` containers and restore them asynchronously via `ResizeObserver` / `MutationObserver` when delayed PDF/virtualized heights arrive — aborting immediately if the user scrolls. Pass `containTabs={false}` if popovers need to overflow a tab without portals.
+- **Open the same file twice:** Call `ctrl.duplicate('invoice-spec.pdf', { side: 'right' })` to create `'invoice-spec.pdf#2'` with an independent scroll position, and map back to the base document with `resourceIdOf(id)`.
+- **Floating overlay panes:** Pop any pane out with `ctrl.floatPane(id)`, drag it freely (clamped so headers remain reachable, zero remount), and return it to the split tree with `ctrl.dockPane(id)`.
+- **Ultrawide fixed panels & narrow auto-fold:** Mark side panels `constraints: { inspector: { fixed: true } }` to hold exact pixel widths when the window grows. On extreme narrow viewports, unfocused panes auto-fold into `36 px` strips (`pane.folded`, `[data-sm-folded]`) and unfold automatically on focus.
+- **Safe `Escape`, multi-workspace scoping & transformed ancestors:** Ignores `defaultPrevented` `Escape` events (so modals and `⌘K` menus win), scopes keyboard shortcuts to the focused `<SplitWorkspace>`, and renders the floating morph card in root-local coordinates so CSS-transformed ancestors and Shadow DOM never offset it.
+- **Persistence, migrations & accessibility:** `storageKey` supports `ssr: true`, `migrate(raw)`, and `pruneStaleIds` (strips removed panel IDs after deploys). Ships with `dir="rtl"` mirroring, keyboard `focusDirection()`, `movePane()`, `cycleTab()`, ARIA separators, and an `aria-live="polite"` status region.
+- **Universal DnD & iframe drag shield:** PointerEvent mouse/touch/pen isolation by `pointerId`, native HTML5 drag-in (`text/split-morph`), `ctrl.dragExternal(id, x, y)` for `@dnd-kit` / custom sensors, and automatic `pointer-events: none` shielding over iframes during drags.
+
+## Performance
+
+Measured on Node `v24.9.0` (Apple Silicon, 6-pane nested tree, 50 sidebar items, production ESM `dist/core.js`):
+
+| Hot path | Time / op | Ops / sec |
+| :--- | ---: | ---: |
+| `hitTestDropTarget(6 panes)` | 0.15 µs | 6,822,544 |
+| `springSettleFrame(6 panes)` | 0.53 µs | 1,884,777 |
+| `resizeDividerWithSnap(6 panes)` | 0.59 µs | 1,705,533 |
+| `solveTree(6 panes)` | 0.86 µs | 1,164,091 |
+| `dragFrame(move + step, 6 panes)` | 1.84 µs | 544,882 |
+
+## Agent & LLM docs
+
+- Agent skill: [SKILL.md](./SKILL.md) (`npx skills add cristicretu/split-morph`)
+- Concise API reference: [llms.txt](./llms.txt)
+
 ## Development
 
 ```bash
-npm run dev       # Interactive playground on http://127.0.0.1:5214 (includes virtualized PDF viewer)
-npm test          # Vitest suite (35 tests + 50,000-step randomized fuzzer + size gates)
-npm run build     # Build library bundles + TypeScript declarations + demo
-npm run size      # Verify bundle ceilings (index / core / group)
+npm run dev       # Landing page & live interactive playground on http://127.0.0.1:5214
+npm test          # Vitest suite (35 tests + 50,000-step randomized fuzzer + size ceilings)
+npm run build     # Build ESM bundles, .d.ts declarations, and static site
+npm run size      # Verify gzip/brotli ceilings (index / core / group)
 ```
 
 ## License
 
-MIT
+[MIT](LICENSE)

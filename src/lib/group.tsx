@@ -49,7 +49,7 @@ export function renderSeams(
   onReset: (i: number) => void,
   onNudge: (i: number, delta: number) => void,
   rtl = false,
-) {
+): ReactElement[] {
   return seams.map((sm, i) => {
     const row = sm.dir === 'row', len = sm.b - sm.a, pct = Math.round(((sm.pos - sm.from) / max(1, sm.total)) * 100);
     return h(
@@ -90,7 +90,7 @@ export interface SplitPanelProps {
   children?: ReactNode;
 }
 
-export const SplitPanel = ({ children }: SplitPanelProps) => h('div', null, children);
+export const SplitPanel = ({ children }: SplitPanelProps): ReactElement => h('div', null, children);
 
 export interface SplitGroupProps {
   direction?: SplitDir | 'horizontal' | 'vertical';
@@ -114,7 +114,7 @@ function buildGroupTree(dir: SplitDir, panels: ReactElement<SplitPanelProps>[], 
   return createBranch(dir, panels.map((p, i) => createLeaf(ids[i], p.props.defaultSize ?? rem)));
 }
 
-export function SplitGroup({ direction = 'row', className, style, onResize, onSnapChange, children }: SplitGroupProps) {
+export function SplitGroup({ direction = 'row', className, style, onResize, onSnapChange, children }: SplitGroupProps): ReactElement {
   const row = direction !== 'col' && direction !== 'vertical', dir: SplitDir = row ? 'row' : 'col';
   const panels = Children.toArray(children).filter((c): c is ReactElement<SplitPanelProps> => isValidElement(c));
   const ids = panels.map((p, i) => p.props.id ?? `p${i}`), sig = ids.join('|');

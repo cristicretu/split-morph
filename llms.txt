@@ -1,0 +1,51 @@
+# @cristicretu/split-morph
+
+> Bidirectional sidebar-row to live-split-pane drag physics, zero-remount LRU tab groups, floating overlay panes, and resizable split panels for TypeScript and React. Zero runtime dependencies.
+
+## Install
+
+```bash
+npm install @cristicretu/split-morph
+```
+
+## Entry Points
+
+- `@cristicretu/split-morph` (17.14 KB gz): Full React workspace (`SplitWorkspace`, `SplitSidebar`, `SplitSidebarRow`, `SplitPane`, `SplitMiniMap`, `SplitGroup`, `SplitPanel`, `useSplitWorkspace`, `useSplitState`, `useSplitSelector`) plus all core exports.
+- `@cristicretu/split-morph/core` (11.46 KB gz): Headless `createSplitController`, pure binary split tree (`createLeaf`, `createBranch`, `tidyTree`, `solveTree`, `solveMiniMap`, `insertPane`, `removePane`, `swapPanes`, `addTabToPane`, `setActiveTab`, `reorderTab`, `adaptFixedResize`, `resourceIdOf`, `createAim`, `hitTestDropTarget`, `resizeDivider`, `resizeDividerWithSnap`, `resetDivider`, `listPanes`, `listOpenItems`), and critically-damped springs (`createSpring`, `stepSpring`, `SPLIT_STEP_BACK`, `SPLIT_GAP`).
+- `@cristicretu/split-morph/group` (3.91 KB gz): Standalone declarative `<SplitGroup>` and `<SplitPanel>`.
+
+## Controller Options (`useSplitWorkspace` / `createSplitController`)
+
+- `items: string[]` — Initial ordered item IDs.
+- `initialTree?: SplitTree` — Optional starting binary split tree.
+- `focusedId?: string` — Initial focused item ID.
+- `maxPanes?: number` (default `6`) — Max concurrent split panes before center drops swap/tab.
+- `maxMountedTabs?: number` (default `8`) — Bounded LRU cap for hidden mounted tabs in `renderTab`.
+- `centerAction?: 'swap' | 'tab'` (default `'swap'`) — Whether dropping on center swaps panes or stacks a tab.
+- `constraints?: Record<string, PaneConstraints>` — Per-pane `minW`, `maxW`, `minH`, `maxH`, `snap`, `visible`, `fixed`.
+- `pinned?: string[]` — Initial pinned tab IDs (cannot close or reorder past unpinned tabs).
+- `storageKey?: string` — Persist snapshots to `localStorage`.
+- `migrate?: (raw: unknown) => SplitSnapshot | null` — Migrate older persisted snapshots.
+- `pruneStaleIds?: boolean` (default `true`) — Strip persisted IDs missing from `items`.
+- `ssr?: boolean` — Defer `localStorage` / `matchMedia` / `dir="rtl"` reads until `hydrate()`.
+- `rtl?: boolean` — Explicit RTL override (auto-detected from `document.dir` otherwise).
+- `reducedMotion?: boolean` — Disable step-back scaling and spring travel.
+- `onLayoutChange?: (snap: SplitSnapshot) => void`
+- `onFocusChange?: (id: string) => void`
+- `onBeforeClose?: (id: string) => boolean | void` — Return `false` to block close.
+- `onClose?: (id: string) => void`
+- `onTabEvict?: (id: string) => void` — Called when a hidden tab leaves the LRU pool.
+- `onResizeEnd?: (rects: Record<string, Rect>) => void` — Debounced 110ms after resize settles.
+
+## Controller Methods
+
+- Navigation & tabs: `select(id)`, `close(id)`, `pin(id, force?)`, `duplicate(id, { target?, side? })`, `addPane(id, { target?, side?, index? })`, `maximize(id)`, `reorderTab(paneId, from, to)`, `cycleTab(dir?)`, `focusDirection(dir)`, `movePane(dir)`.
+- Floating overlays: `floatPane(id, rect?)`, `moveFloat(id, rect)`, `dockPane(id, { target?, side? })`.
+- Constraints & seams: `setConstraints(id, patch)`, `setVisible(id, visible)`, `resetSeam(i)`, `nudgeSeam(i, delta)`.
+- Items & persistence: `setItems(items)`, `removeItem(id)`, `undo()`, `cancel()`, `toJSON()`, `fromJSON(snap)`, `hydrate()`, `destroy()`.
+- Pointer & external DnD: `down(...)`, `move(x, y, fine?)`, `up()`, `dragExternal(id, x, y, rect?)`.
+
+## Links
+
+- Repository: https://github.com/cristicretu/split-morph
+- Skill: `npx skills add cristicretu/split-morph`

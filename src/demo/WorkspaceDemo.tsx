@@ -1,0 +1,686 @@
+import { memo, useEffect, useRef, useState } from 'react';
+import {
+  SplitMiniMap,
+  SplitSidebar,
+  SplitSidebarRow,
+  SplitWorkspace,
+  createLeaf,
+  insertPane,
+  listOpenItems,
+  listPanes,
+  resourceIdOf,
+  useSplitSelector,
+  useSplitState,
+  useSplitWorkspace,
+  type PaneHandleProps,
+  type PaneHelpers,
+  type PaneRenderState,
+  type SplitController,
+  type SplitWorkspaceState,
+} from '../lib';
+import {
+  ALL_ITEMS,
+  CODE_LINES,
+  DIFF_LINES,
+  EXTRA_ITEMS,
+  ITEMS,
+  LOG_LINES,
+  SQL_LINES,
+  WEBHOOK_LINES,
+  type ItemKind,
+  type WorkspaceItem,
+} from './data';
+import { PdfViewer } from './PdfViewer';
+
+const BASE_ITEMS = Object.fromEntries(ALL_ITEMS.map((item) => [item.id, item])) as Record<string, WorkspaceItem>;
+const EMPTY_SET = new Set<string>();
+
+function getItem(id: string): WorkspaceItem {
+  const base = resourceIdOf(id);
+  if (BASE_ITEMS[base]) return base === id ? BASE_ITEMS[base] : { ...BASE_ITEMS[base], id };
+  return { id, title: `${id}.md`, folder: 'notes', kind: 'doc' };
+}
+
+function FileIcon({ kind, className }: { kind: ItemKind; className?: string }) {
+  if (kind === 'pdf') {
+    return (
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
+        <path d="M4 2.5h5.5L12.5 5.5v8H4v-11z" strokeLinejoin="round" />
+        <path d="M9.2 2.5v3.2h3.3M5.8 9.2h4.4M5.8 11.4h2.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (kind === 'doc') {
+    return (
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
+        <path d="M4 2.5h5.5L12.5 5.5v8H4v-11z" strokeLinejoin="round" />
+        <path d="M6 8h4M6 10.5h3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (kind === 'diff') {
+    return (
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
+        <path d="M5.5 4.5v4M3.5 6.5h4M3.5 11.5h4M10.5 4.5v7" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (kind === 'log') {
+    return (
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
+        <rect x="2.25" y="3" width="11.5" height="10" rx="2" />
+        <path d="M5 6.5L7 8l-2 1.5M8.5 9.5H11" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (kind === 'sql') {
+    return (
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
+        <ellipse cx="8" cy="4.25" rx="4.75" ry="1.75" />
+        <path d="M3.25 4.25v7.5c0 .97 2.13 1.75 4.75 1.75s4.75-.78 4.75-1.75v-7.5" />
+        <path d="M3.25 8c0 .97 2.13 1.75 4.75 1.75S12.75 8.97 12.75 8" />
+      </svg>
+    );
+  }
+  return (
+    <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
+      <path d="M5.5 5L2.75 8 5.5 11M10.5 5l2.75 3-2.75 3M8.75 3.75l-1.5 8.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+const PaneBody = memo(function PaneBody({
+  id,
+  noteText,
+  onNoteChange,
+}: {
+  id: string;
+  noteText?: string;
+  onNoteChange?: (id: string, value: string) => void;
+}) {
+  const base = resourceIdOf(id);
+  if (base === 'spec-pdf') return <PdfViewer />;
+
+  if (!BASE_ITEMS[base]) {
+    return (
+      <div className="pane-body" data-sm-scroll="">
+        <textarea
+          className="note-editor"
+          placeholder="Write notes..."
+          value={noteText ?? ''}
+          onChange={(e) => onNoteChange?.(id, e.target.value)}
+          spellCheck={false}
+        />
+      </div>
+    );
+  }
+
+  if (base === 'proration') {
+    return (
+      <div className="pane-body" data-sm-scroll="">
+        <div className="code-block">
+          {CODE_LINES.map((line) => (
+            <div className="code-line" key={line.n}>
+              <span className="line-no">{line.n}</span>
+              <span>
+                {line.tokens.map(([txt, cls], idx) => (
+                  <span key={idx} className={cls ? `tok-${cls}` : undefined}>
+                    {txt}
+                  </span>
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (base === 'release') {
+    return (
+      <div className="pane-body" data-sm-scroll="">
+        <div className="doc-view">
+          <h1>Q3 Billing Rollout</h1>
+          <p className="doc-meta">Updated Tuesday · Owner: Hannah Park</p>
+          <p>
+            Mid-cycle plan upgrades now prorate down to the minute and apply half-even rounding on invoice tax lines so
+            credit notes reconcile cleanly with monthly exports.
+          </p>
+          <h2>Pre-flight checklist</h2>
+          <ul className="doc-list">
+            <li>
+              <span className="check-box done">
+                <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M2 5.2L4.2 7.4L8.2 2.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+              <span>Backfill seat_limit column across active organizations</span>
+            </li>
+            <li>
+              <span className="check-box done">
+                <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M2 5.2L4.2 7.4L8.2 2.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+              <span>Verify banker rounding against 1,400 historical invoices</span>
+            </li>
+            <li>
+              <span className="check-box" />
+              <span>Enable webhook retry backoff for 429 partner responses</span>
+            </li>
+            <li>
+              <span className="check-box" />
+              <span>Roll out to 10% of staging workspaces before Friday cutover</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    );
+  }
+
+  if (base === 'diff') {
+    return (
+      <div className="pane-body" data-sm-scroll="">
+        <div className="diff-block">
+          {DIFF_LINES.map((row, idx) => (
+            <div key={idx} className={`diff-row ${row.sign === '+' ? 'add' : row.sign === '-' ? 'del' : ''}`}>
+              <span className="diff-num">{row.oldN}</span>
+              <span className="diff-num">{row.newN}</span>
+              <span className="diff-sign">{row.sign}</span>
+              <span>{row.text}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (base === 'server') {
+    return (
+      <div className="pane-body" data-sm-scroll="">
+        <div className="log-block">
+          {LOG_LINES.map((row, idx) => (
+            <div className="log-row" key={idx}>
+              <span className="log-time">{row.time}</span>
+              <span className={`log-${row.level}`}>{row.msg}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const lines = base === 'webhook' ? WEBHOOK_LINES : SQL_LINES;
+  return (
+    <div className="pane-body" data-sm-scroll="">
+      <div className="code-block">
+        {lines.map((row) => (
+          <div className="code-line" key={row.n}>
+            <span className="line-no">{row.n}</span>
+            <span className={row.kind ? `tok-${row.kind}` : undefined}>{row.text}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+});
+
+function PaneChrome({
+  pane,
+  focused,
+  isFloating,
+  pinnedSet,
+  canClose,
+  canMaximize,
+  inlineBody,
+  noteText,
+  onSelect,
+  onClose,
+  onPin,
+  onMaximize,
+  onDock,
+  onNewTab,
+  handleProps,
+  helpers,
+}: {
+  pane: Pick<PaneRenderState, 'id' | 'tabs' | 'activeTab' | 'maximized'> & { folded?: boolean };
+  focused: boolean;
+  isFloating?: boolean;
+  pinnedSet: Set<string>;
+  canClose: boolean;
+  canMaximize: boolean;
+  inlineBody?: boolean;
+  noteText?: string;
+  onSelect?: (id: string) => void;
+  onClose?: (id: string) => void;
+  onPin?: (id: string) => void;
+  onMaximize?: () => void;
+  onDock?: () => void;
+  onNewTab?: () => void;
+  handleProps?: PaneHandleProps;
+  helpers?: PaneHelpers;
+}) {
+  const activeItem = getItem(pane.activeTab);
+
+  if (pane.folded) {
+    return (
+      <button
+        type="button"
+        className="pane-folded-strip"
+        title={`Unfold ${activeItem.title}`}
+        onClick={() => onSelect?.(pane.activeTab)}
+      >
+        <FileIcon kind={activeItem.kind} className="pane-tab-icon" />
+        <span className="pane-folded-label">{activeItem.title}</span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="pane-shell">
+      <div
+        className={`pane-header has-tabs ${focused ? 'focused' : ''}`}
+        data-pane-handle={pane.id}
+        onDoubleClick={() => {
+          if (canMaximize) onMaximize?.();
+        }}
+        {...handleProps}
+      >
+        <div
+          className="pane-tabs"
+          role="tablist"
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+        >
+          {pane.tabs.map((tabId) => {
+            const tabItem = getItem(tabId);
+            const isActive = tabId === pane.activeTab;
+            const isPinned = pinnedSet.has(tabId);
+            return (
+              <div
+                key={tabId}
+                role="tab"
+                aria-selected={isActive}
+                data-sm-tab={tabId}
+                data-sm-pinned={isPinned ? '' : undefined}
+                title={isPinned ? `${tabItem.title} (Pinned — right-click to unpin)` : `${tabItem.title} (Right-click to pin)`}
+                className={`pane-tab ${isActive ? 'is-active' : ''} ${isPinned ? 'is-pinned' : ''}`}
+                {...(helpers ? helpers.tabHandleProps(tabId) : undefined)}
+                onContextMenu={(e) => {
+                  if (!onPin) return;
+                  e.preventDefault();
+                  onPin(tabId);
+                }}
+                onMouseDown={(e) => {
+                  if (e.button === 1 && canClose && !isPinned && onClose) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onClose(tabId);
+                  }
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect?.(tabId);
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                <FileIcon kind={tabItem.kind} className="pane-tab-icon" />
+                <span className="pane-tab-title">{tabItem.title}</span>
+                {isPinned ? (
+                  <span className="pane-pin-dot" aria-label="Pinned" />
+                ) : (
+                  canClose &&
+                  onClose && (
+                    <button
+                      type="button"
+                      className="pane-tab-close"
+                      aria-label={`Close ${tabItem.title}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClose(tabId);
+                      }}
+                    >
+                      <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6">
+                        <path d="M3 3l6 6M9 3l-6 6" strokeLinecap="round" />
+                      </svg>
+                    </button>
+                  )
+                )}
+              </div>
+            );
+          })}
+          {onNewTab && (
+            <button
+              type="button"
+              className="pane-add-tab"
+              aria-label={`New tab in ${activeItem.title}`}
+              title="New tab"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onNewTab();
+              }}
+            >
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M6 2.5v7M2.5 6h7" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
+
+        <div className="pane-actions">
+          {isFloating && onDock ? (
+            <button
+              type="button"
+              className="pane-btn"
+              aria-label={`Dock ${activeItem.title}`}
+              title="Dock back into workspace"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={onDock}
+            >
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
+                <rect x="2" y="2.5" width="8" height="7" rx="1.2" />
+                <path d="M6 2.5v7" />
+              </svg>
+            </button>
+          ) : (
+            canMaximize &&
+            onMaximize && (
+              <button
+                type="button"
+                className={`pane-btn ${pane.maximized ? 'is-active' : ''}`}
+                aria-label={pane.maximized ? 'Restore pane' : `Maximize ${activeItem.title}`}
+                title={pane.maximized ? 'Restore (Esc)' : 'Maximize'}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={onMaximize}
+              >
+                {pane.maximized ? (
+                  <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
+                    <path d="M4.5 2v2.5H2M7.5 10V7.5H10" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                ) : (
+                  <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
+                    <path d="M2.5 5V2.5H5M9.5 7v2.5H7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+      {inlineBody &&
+        (resourceIdOf(pane.activeTab) === 'spec-pdf' ? (
+          <div className="pane-body">
+            <div className="doc-view">
+              <h1>Billing Specification v2.4</h1>
+              <p className="doc-meta">16 pages · PDF document</p>
+              <p>Proration, half-even tax rounding, credit notes, and organization seat limits.</p>
+            </div>
+          </div>
+        ) : (
+          <PaneBody id={pane.activeTab} noteText={noteText} />
+        ))}
+    </div>
+  );
+}
+
+function MorphCard({ id, state, noteText }: { id: string; state: SplitWorkspaceState; noteText?: string }) {
+  const item = getItem(id);
+  const { drag: d } = state;
+  const m = Math.max(0, Math.min(1, d.morph));
+  const scaleX = d.cardRect.w / Math.max(1, d.cardW);
+  const scaleY = d.cardRect.h / Math.max(1, d.cardH);
+  const scale = Math.min(scaleX, scaleY);
+
+  return (
+    <div className="morph-card-inner">
+      <div className="morph-row-layer" style={{ opacity: Math.max(0, 1 - m * 2.1) }}>
+        <FileIcon kind={item.kind} className="sb-row-icon" />
+        <span className="sb-row-title">{item.title}</span>
+      </div>
+      <div
+        className="morph-pane-layer"
+        style={{
+          width: d.cardW,
+          height: d.cardH,
+          transform: `scale(${scale})`,
+          opacity: Math.max(0, Math.min(1, (m - 0.14) / 0.86)),
+        }}
+      >
+        <PaneChrome
+          pane={{ id, tabs: [id], activeTab: id, maximized: false }}
+          focused={true}
+          pinnedSet={EMPTY_SET}
+          canClose={false}
+          canMaximize={false}
+          inlineBody={true}
+          noteText={noteText}
+        />
+      </div>
+    </div>
+  );
+}
+
+const SidebarContent = memo(function SidebarContent({
+  controller,
+  embedded,
+  onBack,
+}: {
+  controller: SplitController;
+  embedded?: boolean;
+  onBack?: () => void;
+}) {
+  const items = useSplitSelector((s) => s.items, controller);
+  const shownTree = useSplitSelector((s) => s.shownTree, controller);
+  const focusedId = useSplitSelector((s) => s.focusedId, controller);
+  const canUndo = useSplitSelector((s) => s.canUndo, controller);
+
+  const [copied, setCopied] = useState(false);
+  const openItems = new Set(listOpenItems(shownTree));
+  const isSplit = listPanes(shownTree).length >= 2;
+  const pendingExtras = EXTRA_ITEMS.filter((item) => !items.includes(item.id));
+
+  const copyInstall = () => {
+    navigator.clipboard?.writeText('npm i @cristicretu/split-morph').catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  };
+
+  return (
+    <SplitSidebar className="sidebar">
+      <div className="sidebar-top">
+        <span className="workspace-name">checkout-api</span>
+        {onBack && (
+          <button type="button" className="sidebar-back-btn" onClick={onBack}>
+            Overview
+          </button>
+        )}
+      </div>
+
+      <div className="sidebar-section">
+        <span className="section-label">Files</span>
+        {isSplit && (
+          <div className="minimap-wrap" data-sm-minimap="">
+            <SplitMiniMap tree={shownTree} focusedId={focusedId} width={22} height={14} />
+          </div>
+        )}
+      </div>
+
+      <div className="sidebar-list">
+        {items.map((id) => {
+          const item = getItem(id);
+          const inSplit = openItems.has(id);
+          const focused = focusedId === id;
+          return (
+            <SplitSidebarRow key={id} id={id}>
+              <div className={`sb-row ${focused ? 'is-focused' : inSplit ? 'in-split' : ''}`}>
+                <FileIcon kind={item.kind} className="sb-row-icon" />
+                <span className="sb-row-title">{item.title}</span>
+                {inSplit && <span className="sb-row-dot" />}
+              </div>
+            </SplitSidebarRow>
+          );
+        })}
+
+        {pendingExtras.length > 0 && (
+          <div className="sidebar-extra">
+            <div className="sidebar-section">
+              <span className="section-label">Fixtures</span>
+            </div>
+            {pendingExtras.map((item) => (
+              <div
+                key={item.id}
+                draggable
+                data-ext-item={item.id}
+                className="sb-row"
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('text/split-morph', item.id);
+                  e.dataTransfer.setData('text/plain', item.id);
+                  e.dataTransfer.effectAllowed = 'copyMove';
+                }}
+              >
+                <FileIcon kind={item.kind} className="sb-row-icon" />
+                <span className="sb-row-title">{item.title}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {!embedded && (
+        <div className="sidebar-footer">
+          <button type="button" className="install-pill" onClick={copyInstall}>
+            <span>npm i @cristicretu/split-morph</span>
+            {copied ? (
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6">
+                <path d="M2.2 6.3L4.8 8.9L9.8 3.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            ) : (
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3">
+                <rect x="4" y="4" width="6" height="6" rx="1.2" />
+                <path d="M8 4V2.8A.8.8 0 007.2 2H2.8a.8.8 0 00-.8.8v4.4a.8.8 0 00.8.8H4" />
+              </svg>
+            )}
+          </button>
+          <div className="hints-row">
+            <span className="hint-btn">
+              <span className="kbd">Esc</span> cancel
+            </span>
+            <button type="button" className="hint-btn" disabled={!canUndo} onClick={() => controller.undo()}>
+              <span className="kbd">⌘Z</span> undo
+            </button>
+          </div>
+        </div>
+      )}
+    </SplitSidebar>
+  );
+});
+
+declare global {
+  interface Window {
+    __smCtrl?: SplitController;
+  }
+}
+
+export function WorkspaceDemo({
+  embedded = false,
+  isCapture = false,
+  initialSplit = false,
+  onBack,
+  onController,
+}: {
+  embedded?: boolean;
+  isCapture?: boolean;
+  initialSplit?: boolean;
+  onBack?: () => void;
+  onController?: (ctrl: SplitController) => void;
+}) {
+  const controller = useSplitWorkspace({
+    items: ITEMS.map((i) => i.id),
+    initialTree: initialSplit ? insertPane(createLeaf('proration'), 'proration', 'release', 'right') : undefined,
+    centerAction: isCapture ? 'swap' : 'tab',
+    maxMountedTabs: 5,
+    manualClock: isCapture,
+  });
+  const state = useSplitState(controller);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const noteSeq = useRef(1);
+  const openItemCount = listOpenItems(state.tree).length;
+  const openPaneCount = listPanes(state.tree).length;
+  const pinnedSet = new Set(state.pinned);
+
+  useEffect(() => {
+    onController?.(controller);
+  }, [controller, onController]);
+
+  useEffect(() => {
+    const expose = isCapture || window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    if (expose) window.__smCtrl = controller;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey) return;
+      if (e.key === ']' || e.key === '[') { e.preventDefault(); controller.cycleTab(e.key === ']' ? 1 : -1); }
+      else if (e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); controller.duplicate(controller.getState().focusedId); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); e.shiftKey ? controller.movePane('left') : controller.focusDirection('left'); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); e.shiftKey ? controller.movePane('right') : controller.focusDirection('right'); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); e.shiftKey ? controller.movePane('up') : controller.focusDirection('up'); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); e.shiftKey ? controller.movePane('down') : controller.focusDirection('down'); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (expose) delete window.__smCtrl;
+    };
+  }, [controller, isCapture]);
+
+  const addNewTab = (paneId: string) => {
+    const id = `note-${noteSeq.current++}`;
+    setNotes((prev) => ({ ...prev, [id]: '' }));
+    controller.addPane(id, { target: paneId, side: 'tab' });
+  };
+
+  return (
+    <SplitWorkspace
+      controller={controller}
+      className={embedded ? 'app-root is-embedded' : 'app-root'}
+      headerHeight={36}
+      renderPane={(pane, handleProps, helpers) => {
+        const isFloating = !!state.floating[pane.id];
+        return (
+          <PaneChrome
+            pane={pane}
+            focused={pane.id === state.focusedId || pane.tabs.includes(state.focusedId)}
+            isFloating={isFloating}
+            pinnedSet={pinnedSet}
+            canClose={isFloating || openItemCount > 1}
+            canMaximize={!isFloating && (openPaneCount > 1 || pane.maximized)}
+            onSelect={(id) => controller.select(id)}
+            onClose={(id) => controller.close(id)}
+            onPin={(id) => controller.pin(id)}
+            onMaximize={() => controller.maximize(pane.id)}
+            onDock={() => controller.dockPane(pane.id)}
+            onNewTab={isFloating ? undefined : () => addNewTab(pane.id)}
+            handleProps={handleProps}
+            helpers={helpers}
+          />
+        );
+      }}
+      renderTab={(id) => (
+        <PaneBody
+          id={id}
+          noteText={notes[id]}
+          onNoteChange={(nid, val) => setNotes((prev) => ({ ...prev, [nid]: val }))}
+        />
+      )}
+      renderMorphCard={(id, s) => <MorphCard id={id} state={s} noteText={notes[id]} />}
+    >
+      <SidebarContent controller={controller} embedded={embedded} onBack={onBack} />
+    </SplitWorkspace>
+  );
+}

@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type DragEvent as RDragEvent,
   type PointerEvent as RPointerEvent,
+  type ReactElement,
   type ReactNode,
 } from 'react';
 import { box, ink, onDown, rectOf, renderSeams, SplitGroup, SplitPanel, tr, useBox, winBind, type SplitGroupProps, type SplitPanelProps } from './group';
@@ -283,7 +284,7 @@ const SplitTabSlot = memo(function SplitTabSlot({
 
 export function SplitWorkspace({
   controller: ctrl, className, style, children, headerHeight = 36, containTabs = true, renderPane, renderTab, renderMorphCard, getExternalId, onExternalDrop,
-}: SplitWorkspaceProps) {
+}: SplitWorkspaceProps): ReactElement {
   const s = useSplitState(ctrl), { drag: d } = s;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useBox((r) => ctrl.setRect('ws', r)), extId = useRef<string | null>(null);
@@ -321,7 +322,7 @@ export function SplitWorkspace({
     const id = extId.current ?? resolveExt(e) ?? (e.dataTransfer.types.includes(MIME) ? '__ext__' : null);
     if (!id) return;
     e.preventDefault();
-    if (!extId.current) { extId.current = id; ctrl.dragExternal(id, e.clientX, e.clientY); }
+    if (!extId.current) { if (wsRef.current) ctrl.setRect('ws', rectOf(wsRef.current)); extId.current = id; ctrl.dragExternal(id, e.clientX, e.clientY); }
     else ctrl.move(e.clientX, e.clientY, e.altKey);
   };
   const onDragLeave = (e: RDragEvent<HTMLDivElement>) => {
@@ -366,7 +367,7 @@ export function SplitWorkspace({
         ref: rootRef,
         className,
         dir: s.rtl ? 'rtl' : undefined,
-        onPointerDownCapture: () => { lastActiveCtrl = ctrl; },
+        onPointerDownCapture: () => { lastActiveCtrl = ctrl; if (wsRef.current) ctrl.setRect('ws', rectOf(wsRef.current)); },
         onFocusCapture: () => { lastActiveCtrl = ctrl; },
         style: { position: 'relative', display: 'flex', userSelect: shield ? 'none' : undefined, cursor: fl ? 'grabbing' : undefined, ...style },
       },
@@ -424,12 +425,13 @@ export function SplitWorkspace({
   );
 }
 
-export function SplitSidebar({ className, style, children }: { className?: string; style?: CSSProperties; children: ReactNode }) {
+export function SplitSidebar({ className, style, children }: { className?: string; style?: CSSProperties; children: ReactNode }): ReactElement {
   const ctrl = useCtrl();
   const elRef = useRef<HTMLDivElement | null>(null);
-  const syncRows = () => {
+  const syncAll = () => {
     const el = elRef.current;
     if (!el) return;
+    ctrl.setRect('sb', rectOf(el));
     el.querySelectorAll<HTMLElement>('[data-sm-row]').forEach((row) => {
       const id = row.getAttribute('data-sm-row');
       if (id) ctrl.setRect(id, rectOf(row));
@@ -438,15 +440,14 @@ export function SplitSidebar({ className, style, children }: { className?: strin
   useEffect(() => {
     const el = elRef.current;
     if (!el) return;
-    const upd = () => { ctrl.setRect('sb', rectOf(el)); syncRows(); };
-    const ro = new ResizeObserver(upd);
-    upd(); ro.observe(el);
+    const ro = new ResizeObserver(syncAll);
+    syncAll(); ro.observe(el);
     return () => { ro.disconnect(); ctrl.setRect('sb', null); };
   }, [ctrl]);
-  return h('div', { ref: elRef, onScroll: syncRows, className, style }, children);
+  return h('div', { ref: elRef, onScroll: syncAll, onPointerDownCapture: syncAll, className, style }, children);
 }
 
-export function SplitSidebarRow({ id, className, style, children }: { id: string; className?: string; style?: CSSProperties; children: ReactNode }) {
+export function SplitSidebarRow({ id, className, style, children }: { id: string; className?: string; style?: CSSProperties; children: ReactNode }): ReactElement {
   const ctrl = useCtrl();
   const v = useSplitSelector((s) => {
     const d = s.drag, hm = d.id === id && active(d.phase) ? (d.phase === 'out' ? 2 : 1) : 0;
@@ -466,7 +467,7 @@ export function SplitSidebarRow({ id, className, style, children }: { id: string
   );
 }
 
-export function SplitPane({ pane: p, gap = 0, focused = false, shield = false, children }: { pane: PaneRenderState; gap?: number; focused?: boolean; shield?: boolean; children?: ReactNode }) {
+export function SplitPane({ pane: p, gap = 0, focused = false, shield = false, children }: { pane: PaneRenderState; gap?: number; focused?: boolean; shield?: boolean; children?: ReactNode }): ReactElement {
   const l = p.landing, ex = p.exiting, a = l ? max(gap, 0.4) : gap, fade = 1 - p.opacity;
   const rad = ex ? 10 * fade : 10 * a;
   const shadow = ex
@@ -488,7 +489,7 @@ export function SplitPane({ pane: p, gap = 0, focused = false, shield = false, c
   );
 }
 
-export const SplitMiniMap = memo(function SplitMiniMap({ tree, focusedId, width = 20, height = 14, className, style }: { tree: SplitTree; focusedId?: string; width?: number; height?: number; className?: string; style?: CSSProperties }) {
+export const SplitMiniMap = memo(function SplitMiniMap({ tree, focusedId, width = 20, height = 14, className, style }: { tree: SplitTree; focusedId?: string; width?: number; height?: number; className?: string; style?: CSSProperties }): ReactElement | null {
   const rs = solveMiniMap(tree, width, height, focusedId);
   return rs.length < 2 ? null : h(
     'svg',

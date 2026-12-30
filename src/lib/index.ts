@@ -19,6 +19,8 @@ export {
 export {
   adaptFixedResize,
   addTabToPane,
+  createBranch,
+  createLeaf,
   createSplitController,
   hitTestDropTarget,
   insertPane,
@@ -30,6 +32,7 @@ export {
   resourceIdOf,
   solveMiniMap,
   solveTree,
+  tidyTree,
   type SplitController,
 } from './core';
 export type * from './types';

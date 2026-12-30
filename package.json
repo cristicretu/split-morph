@@ -1,10 +1,25 @@
 {
   "name": "@cristicretu/split-morph",
   "version": "0.1.0",
-  "description": "Bidirectional sidebar-row to live-split-pane drag physics for React and TypeScript.",
+  "description": "Bidirectional sidebar-row to live-split-pane drag physics, zero-remount LRU tab groups, and resizable split panels for TypeScript and React.",
   "license": "MIT",
   "type": "module",
+  "author": "Cristian Cretu",
+  "homepage": "https://github.com/cristicretu/split-morph#readme",
+  "bugs": {
+    "url": "https://github.com/cristicretu/split-morph/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cristicretu/split-morph.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -25,17 +40,21 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "SKILL.md",
+    "llms.txt"
   ],
   "keywords": [
     "split-pane",
+    "docking",
+    "tabs",
+    "resizable-panels",
     "drag-and-drop",
     "springs",
     "react",
-    "layout",
-    "sidebar",
+    "typescript",
     "workspace",
-    "physics"
+    "layout"
   ],
   "peerDependencies": {
     "react": ">=18.0.0"
@@ -50,6 +69,7 @@
     "build": "npm run build:lib && npm run build:demo",
     "build:lib": "node scripts/build-lib.mjs && tsc -p tsconfig.lib.json --emitDeclarationOnly",
     "build:demo": "vite build",
+    "prepublishOnly": "npm run typecheck && npm run build:lib && npm run size && npm test",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "size": "node scripts/check-size.mjs"
