@@ -5,6 +5,8 @@
 [![CI](https://github.com/cristicretu/split-morph/actions/workflows/ci.yml/badge.svg)](https://github.com/cristicretu/split-morph/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@cristicretu/split-morph)](https://www.npmjs.com/package/@cristicretu/split-morph)
 
+**[Live Playground & Docs →](https://cristicretu.github.io/split-morph/)**
+
 Bidirectional sidebar-row to live-split-pane drag physics, zero-remount LRU tab groups, floating overlay panes, and resizable split panels in one zero-dependency TypeScript + React package.
 
 Drag any row across the sidebar edge and watch it morph into a floating live pane while existing panes step back (`0.93x`) and slide apart with zero DOM text reflow. Drag any pane back into the sidebar to morph it back into a row.
