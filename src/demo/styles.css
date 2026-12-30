@@ -169,8 +169,8 @@ body {
 }
 
 .sb-row-icon {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   color: var(--ink-3);
   flex-shrink: 0;
 }
@@ -298,13 +298,13 @@ body {
 }
 
 .pane-header {
-  height: 36px;
+  height: 38px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 0 8px 0 13px;
+  padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--line);
   cursor: grab;
   user-select: none;
@@ -359,12 +359,12 @@ body {
 .pane-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 26px;
-  max-width: 156px;
-  padding: 0 6px 0 8px;
-  border-radius: 6px;
-  font-size: 12px;
+  gap: 6px;
+  height: 28px;
+  max-width: 168px;
+  padding: 0 5px 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
   font-weight: 450;
   color: var(--ink-3);
   cursor: grab;
@@ -394,10 +394,10 @@ body {
 }
 
 .pane-tab-icon {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
-  opacity: 0.7;
+  opacity: 0.72;
 }
 
 .pane-tab-title {
@@ -408,9 +408,9 @@ body {
 }
 
 .pane-tab-close {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
   border: none;
   background: transparent;
   color: var(--ink-3);
@@ -419,7 +419,7 @@ body {
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  opacity: 0.55;
+  opacity: 0.6;
   transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease, transform 130ms var(--ease-out);
 }
 
@@ -440,9 +440,9 @@ body {
 }
 
 .pane-add-tab {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
   border: none;
   background: transparent;
   color: var(--ink-3);
@@ -501,9 +501,9 @@ body {
 }
 
 .pane-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
   border: none;
   background: transparent;
   color: var(--ink-3);
@@ -567,19 +567,25 @@ body {
 }
 
 .pdf-bar {
-  height: 32px;
+  height: 36px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 0 10px;
+  padding: 0 10px 0 12px;
   background: #f8f8f6;
   border-bottom: 1px solid var(--line);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
+}
+
+.pdf-loading {
+  padding: 48px 0;
+  font-size: 12.5px;
+  color: var(--ink-3);
 }
 
 .pdf-page-label {
@@ -1017,7 +1023,7 @@ body {
 
 .lp-stage-frame {
   width: 100%;
-  height: 580px;
+  height: 620px;
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid rgba(20, 20, 19, 0.1);
@@ -1025,10 +1031,79 @@ body {
   box-shadow: 0 22px 54px -26px rgba(20, 20, 19, 0.16), 0 1px 2px rgba(20, 20, 19, 0.04);
 }
 
+/* Three crisp pillars */
+.lp-pillars {
+  max-width: 700px;
+  margin: 56px auto 0;
+  padding-top: 24px;
+  border-top: 1px solid rgba(20, 20, 19, 0.08);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+}
+
+.lp-pillar h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 560;
+  letter-spacing: -0.015em;
+  color: #141413;
+}
+
+.lp-pillar p {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #666660;
+}
+
+.lp-muted-meta {
+  font-size: 12.5px;
+  color: #84847e;
+}
+
+.micro-demo-restore {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+/* Compact size strip */
+.lp-sizes {
+  max-width: 700px;
+  margin: 56px auto 0;
+  padding: 22px 0;
+  border-top: 1px solid rgba(20, 20, 19, 0.08);
+  border-bottom: 1px solid rgba(20, 20, 19, 0.08);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+.lp-size-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lp-size-val {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: #141413;
+}
+
+.lp-size-item code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: #7c7c76;
+}
+
 /* Editorial Sections */
 .lp-section {
   max-width: 700px;
-  margin: 76px auto 0;
+  margin: 56px auto 0;
 }
 
 .lp-section-head {
@@ -1263,9 +1338,8 @@ body {
 /* Footer */
 .lp-footer {
   max-width: 700px;
-  margin: 84px auto 0;
-  padding-top: 20px;
-  border-top: 1px solid rgba(20, 20, 19, 0.08);
+  margin: 48px auto 0;
+  padding-top: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1308,9 +1382,11 @@ body {
     width: 168px;
   }
 
-  .lp-list-row {
+  .lp-list-row,
+  .lp-pillars,
+  .lp-sizes {
     grid-template-columns: 1fr;
-    gap: 6px;
+    gap: 14px;
   }
 
   .lp-section {

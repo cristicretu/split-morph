@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
 import {
   SplitMiniMap,
   SplitSidebar,
@@ -30,7 +30,7 @@ import {
   type ItemKind,
   type WorkspaceItem,
 } from './data';
-import { PdfViewer } from './PdfViewer';
+const PdfViewer = lazy(() => import('./PdfViewer').then((m) => ({ default: m.PdfViewer })));
 
 const BASE_ITEMS = Object.fromEntries(ALL_ITEMS.map((item) => [item.id, item])) as Record<string, WorkspaceItem>;
 const EMPTY_SET = new Set<string>();
@@ -44,47 +44,47 @@ function getItem(id: string): WorkspaceItem {
 function FileIcon({ kind, className }: { kind: ItemKind; className?: string }) {
   if (kind === 'pdf') {
     return (
-      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
-        <path d="M4 2.5h5.5L12.5 5.5v8H4v-11z" strokeLinejoin="round" />
-        <path d="M9.2 2.5v3.2h3.3M5.8 9.2h4.4M5.8 11.4h2.8" strokeLinecap="round" strokeLinejoin="round" />
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <path d="M3.75 2.25h5.5l3 3v8.5h-8.5v-11.5z" strokeLinejoin="round" />
+        <path d="M9 2.25v3.25h3.25M5.75 9.25h4.5M5.75 11.5h3" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
   if (kind === 'doc') {
     return (
-      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
-        <path d="M4 2.5h5.5L12.5 5.5v8H4v-11z" strokeLinejoin="round" />
-        <path d="M6 8h4M6 10.5h3" strokeLinecap="round" />
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <path d="M3.75 2.25h5.5l3 3v8.5h-8.5v-11.5z" strokeLinejoin="round" />
+        <path d="M5.75 8.25h4.5M5.75 10.75h3" strokeLinecap="round" />
       </svg>
     );
   }
   if (kind === 'diff') {
     return (
-      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
-        <path d="M5.5 4.5v4M3.5 6.5h4M3.5 11.5h4M10.5 4.5v7" strokeLinecap="round" />
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <path d="M5.5 4.25v4M3.5 6.25h4M3.5 11.5h4M10.5 4.25v7.25" strokeLinecap="round" />
       </svg>
     );
   }
   if (kind === 'log') {
     return (
-      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
-        <rect x="2.25" y="3" width="11.5" height="10" rx="2" />
-        <path d="M5 6.5L7 8l-2 1.5M8.5 9.5H11" strokeLinecap="round" strokeLinejoin="round" />
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <rect x="2" y="2.75" width="12" height="10.5" rx="2" />
+        <path d="M4.75 6.25L7 8l-2.25 1.75M8.5 9.75h2.75" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
   if (kind === 'sql') {
     return (
-      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
-        <ellipse cx="8" cy="4.25" rx="4.75" ry="1.75" />
-        <path d="M3.25 4.25v7.5c0 .97 2.13 1.75 4.75 1.75s4.75-.78 4.75-1.75v-7.5" />
-        <path d="M3.25 8c0 .97 2.13 1.75 4.75 1.75S12.75 8.97 12.75 8" />
+      <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <ellipse cx="8" cy="4.25" rx="5" ry="1.85" />
+        <path d="M3 4.25v7.5c0 1.02 2.24 1.85 5 1.85s5-.83 5-1.85v-7.5" />
+        <path d="M3 8c0 1.02 2.24 1.85 5 1.85S13 9.02 13 8" />
       </svg>
     );
   }
   return (
-    <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
-      <path d="M5.5 5L2.75 8 5.5 11M10.5 5l2.75 3-2.75 3M8.75 3.75l-1.5 8.5" strokeLinecap="round" strokeLinejoin="round" />
+    <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M5.25 4.75L2.5 8l2.75 3.25M10.75 4.75L13.5 8l-2.75 3.25M8.85 3.5l-1.7 9" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -99,7 +99,13 @@ const PaneBody = memo(function PaneBody({
   onNoteChange?: (id: string, value: string) => void;
 }) {
   const base = resourceIdOf(id);
-  if (base === 'spec-pdf') return <PdfViewer />;
+  if (base === 'spec-pdf') {
+    return (
+      <Suspense fallback={<div className="pdf-shell"><div className="pdf-loading" style={{ textAlign: 'center' }}>Loading PDF…</div></div>}>
+        <PdfViewer />
+      </Suspense>
+    );
+  }
 
   if (!BASE_ITEMS[base]) {
     return (
@@ -306,7 +312,6 @@ function PaneChrome({
                 aria-selected={isActive}
                 data-sm-tab={tabId}
                 data-sm-pinned={isPinned ? '' : undefined}
-                title={isPinned ? `${tabItem.title} (Pinned — right-click to unpin)` : `${tabItem.title} (Right-click to pin)`}
                 className={`pane-tab ${isActive ? 'is-active' : ''} ${isPinned ? 'is-pinned' : ''}`}
                 {...(helpers ? helpers.tabHandleProps(tabId) : undefined)}
                 onContextMenu={(e) => {
@@ -344,8 +349,8 @@ function PaneChrome({
                         onClose(tabId);
                       }}
                     >
-                      <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6">
-                        <path d="M3 3l6 6M9 3l-6 6" strokeLinecap="round" />
+                      <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.75">
+                        <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" strokeLinecap="round" />
                       </svg>
                     </button>
                   )
@@ -358,7 +363,6 @@ function PaneChrome({
               type="button"
               className="pane-add-tab"
               aria-label={`New tab in ${activeItem.title}`}
-              title="New tab"
               onPointerDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
               onClick={(e) => {
@@ -366,8 +370,8 @@ function PaneChrome({
                 onNewTab();
               }}
             >
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M6 2.5v7M2.5 6h7" strokeLinecap="round" />
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7">
+                <path d="M8 3.25v9.5M3.25 8h9.5" strokeLinecap="round" />
               </svg>
             </button>
           )}
@@ -379,14 +383,13 @@ function PaneChrome({
               type="button"
               className="pane-btn"
               aria-label={`Dock ${activeItem.title}`}
-              title="Dock back into workspace"
               onPointerDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
               onClick={onDock}
             >
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
-                <rect x="2" y="2.5" width="8" height="7" rx="1.2" />
-                <path d="M6 2.5v7" />
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.55">
+                <rect x="2.25" y="3" width="11.5" height="10" rx="1.75" />
+                <path d="M8 3v10" />
               </svg>
             </button>
           ) : (
@@ -396,18 +399,17 @@ function PaneChrome({
                 type="button"
                 className={`pane-btn ${pane.maximized ? 'is-active' : ''}`}
                 aria-label={pane.maximized ? 'Restore pane' : `Maximize ${activeItem.title}`}
-                title={pane.maximized ? 'Restore (Esc)' : 'Maximize'}
                 onPointerDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
                 onClick={onMaximize}
               >
                 {pane.maximized ? (
-                  <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
-                    <path d="M4.5 2v2.5H2M7.5 10V7.5H10" strokeLinecap="round" strokeLinejoin="round" />
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
+                    <path d="M6 2.75V6H2.75M10 13.25V10h3.25" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 ) : (
-                  <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4">
-                    <path d="M2.5 5V2.5H5M9.5 7v2.5H7" strokeLinecap="round" strokeLinejoin="round" />
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
+                    <path d="M3.25 6.5V3.25H6.5M12.75 9.5v3.25H9.5" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 )}
               </button>
@@ -419,9 +421,9 @@ function PaneChrome({
         (resourceIdOf(pane.activeTab) === 'spec-pdf' ? (
           <div className="pane-body">
             <div className="doc-view">
-              <h1>Billing Specification v2.4</h1>
-              <p className="doc-meta">16 pages · PDF document</p>
-              <p>Proration, half-even tax rounding, credit notes, and organization seat limits.</p>
+              <h1>Attention Is All You Need</h1>
+              <p className="doc-meta">Vaswani et al. · 15 pages · PDF</p>
+              <p>The dominant sequence transduction models are based on complex recurrent or convolutional neural networks.</p>
             </div>
           </div>
         ) : (
@@ -652,7 +654,7 @@ export function WorkspaceDemo({
     <SplitWorkspace
       controller={controller}
       className={embedded ? 'app-root is-embedded' : 'app-root'}
-      headerHeight={36}
+      headerHeight={38}
       renderPane={(pane, handleProps, helpers) => {
         const isFloating = !!state.floating[pane.id];
         return (
