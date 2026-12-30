@@ -77,7 +77,7 @@ async function snap() {
   const { data } = await cdp.send('Page.captureScreenshot', {
     format: 'png',
     optimizeForSpeed: true,
-    clip: { x: 0, y: 0, width: W, height: H, scale: 1.5 },
+    clip: { x: 0, y: 0, width: W, height: H, scale: 2 },
   });
   return Buffer.from(data, 'base64');
 }
@@ -135,8 +135,11 @@ await hold(8);
 await glide(745, 440, 22, -6);
 await release();
 
-await page.waitForSelector('.pdf-page-canvas', { timeout: 5000 }).catch(() => {});
-await page.waitForTimeout(450);
+await page.waitForFunction(() => {
+  const cvs = document.querySelectorAll('.pdf-page-canvas');
+  return cvs.length > 0 && cvs[0].width > 1000;
+}, { timeout: 8000 }).catch(() => {});
+await page.waitForTimeout(250);
 await hold(68);
 
 // BEAT 2: Pull invoice.diff into bottom-right -> 3-pane split + magnetic divider resize

@@ -34,6 +34,7 @@ const PdfPage = memo(function PdfPage({
   active: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
+  const renderedScaleRef = useRef(0);
 
   useEffect(() => {
     const cv = ref.current;
@@ -41,40 +42,57 @@ const PdfPage = memo(function PdfPage({
     if (!active) {
       cv.width = 0;
       cv.height = 0;
+      renderedScaleRef.current = 0;
+      return;
+    }
+
+    // Supersample to at least 2.25x so small academic paper text stays razor-sharp even in narrow splits,
+    // and avoid re-rasterizing on every pixel of a live divider drag when our backing bitmap is already crisp.
+    const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
+    const targetScale = Math.min(3.5, Math.max(2.25, +(zoom * dpr).toFixed(2)));
+    if (renderedScaleRef.current > 0 && Math.abs(renderedScaleRef.current - targetScale) < 0.25) {
       return;
     }
 
     let cancelled = false;
     let task: RenderTask | null = null;
-
-    doc.getPage(pageNum).then((pg) => {
-      if (cancelled || !ref.current) return;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const vp = pg.getViewport({ scale: zoom * dpr });
-      const cssW = Math.max(1, Math.round(baseW * zoom));
-      const cssH = Math.max(1, Math.round(baseH * zoom));
-      cv.width = Math.max(1, Math.round(vp.width));
-      cv.height = Math.max(1, Math.round(vp.height));
-      cv.style.width = `${cssW}px`;
-      cv.style.height = `${cssH}px`;
-      const ctx = cv.getContext('2d');
-      if (!ctx) return;
-      task = pg.render({ canvasContext: ctx, canvas: cv, viewport: vp });
-      task.promise.catch(() => {
-        // Ignore cancelled render tasks during fast zoom/scroll
+    const timer = window.setTimeout(() => {
+      doc.getPage(pageNum).then((pg) => {
+        if (cancelled || !ref.current) return;
+        const vp = pg.getViewport({ scale: targetScale });
+        const outW = Math.max(1, Math.round(vp.width));
+        const outH = Math.max(1, Math.round(vp.height));
+        // Render into an offscreen canvas and blit atomically so the page never flashes blank during resize
+        const off = document.createElement('canvas');
+        off.width = outW;
+        off.height = outH;
+        const offCtx = off.getContext('2d');
+        if (!offCtx) return;
+        task = pg.render({ canvasContext: offCtx, canvas: off, viewport: vp });
+        task.promise
+          .then(() => {
+            if (cancelled || !ref.current) return;
+            const dst = ref.current;
+            dst.width = outW;
+            dst.height = outH;
+            const dstCtx = dst.getContext('2d');
+            if (!dstCtx) return;
+            dstCtx.drawImage(off, 0, 0);
+            renderedScaleRef.current = targetScale;
+          })
+          .catch(() => {
+            // Ignore cancelled render tasks during fast zoom/scroll
+          });
       });
-    });
+    }, renderedScaleRef.current === 0 ? 0 : 90);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
       try {
         task?.cancel();
       } catch {
         // ignore
-      }
-      if (ref.current) {
-        ref.current.width = 0;
-        ref.current.height = 0;
       }
     };
   }, [doc, pageNum, zoom, baseW, baseH, active]);
@@ -84,7 +102,7 @@ const PdfPage = memo(function PdfPage({
 
   return (
     <div className="pdf-page-wrap" style={{ width: w, height: h }} data-pdf-page={pageNum}>
-      <canvas ref={ref} style={{ width: w, height: h, display: 'block' }} />
+      <canvas ref={ref} className="pdf-page-canvas" style={{ width: w, height: h, display: 'block' }} />
     </div>
   );
 });
