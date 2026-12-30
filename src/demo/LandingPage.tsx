@@ -177,10 +177,32 @@ export function LandingPage({ onOpenFullScreen }: { onOpenFullScreen: () => void
   const runDuplicatePdf = () => {
     if (!ctrl) return;
     const st = ctrl.getState();
-    if (!listOpenItems(st.tree).includes('spec-pdf')) {
-      ctrl.addPane('spec-pdf', { side: 'right' });
+    const open = listOpenItems(st.tree);
+    const existingCopy = open.find((id) => id.startsWith('spec-pdf#'));
+    if (open.includes('spec-pdf') && existingCopy) {
+      ctrl.select(existingCopy);
+      return;
     }
-    ctrl.duplicate('spec-pdf', { side: 'right' });
+    // Show a clean side-by-side PDF pair instead of stacking cramped copies
+    ctrl.fromJSON({
+      v: 1,
+      items: st.items.includes('spec-pdf#2') ? st.items : [...st.items, 'spec-pdf#2'],
+      tree: insertPane(createLeaf('spec-pdf'), 'spec-pdf', 'spec-pdf#2', 'right'),
+      focusedId: 'spec-pdf#2',
+      maximizedId: null,
+      constraints: {},
+    });
+    // Scroll the right copy cleanly to Page 4 so independent scrolling is visible immediately
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const sc = document.querySelector<HTMLElement>('[data-sm-tab-slot="spec-pdf#2"] [data-sm-scroll]');
+        const p4 = sc?.querySelector<HTMLElement>('[data-pdf-page="4"]');
+        if (sc && p4) {
+          sc.scrollTop = Math.max(0, p4.offsetTop - 14);
+          sc.dispatchEvent(new Event('scroll', { bubbles: true }));
+        }
+      });
+    });
   };
 
   const runToggleFloat = () => {

@@ -15,10 +15,29 @@ const SECTION_TITLES = [
   '8. Organization Seat Cap Enforcement',
 ];
 
+const BODY_PARAGRAPHS = [
+  [
+    'Proration computes exact remaining seconds in the current billing interval',
+    'and applies half-even rounding to every tax line item before finalizing.',
+    'Credit notes always round toward the customer using ceil(raw) on negative',
+    'deltas so exported monthly journals balance to the exact minor unit.',
+  ],
+  [
+    'Mid-cycle seat additions inherit the organization renewal timestamp and',
+    'generate a single line-item preview before capture. Decreases apply at',
+    'period end unless the workspace owner confirms an immediate credit.',
+  ],
+  [
+    'All invoice mutations carry an idempotency key derived from organization',
+    'ID, cycle start, and seat count so retried webhook deliveries produce',
+    'identical ledger entries without duplicate charges.',
+  ],
+];
+
 function drawPdfPage(canvas: HTMLCanvasElement, pageNum: number, zoom: number) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = Math.round(PAGE_W * zoom);
-  const h = Math.round(PAGE_H * zoom);
+  const w = Math.max(1, Math.round(PAGE_W * zoom));
+  const h = Math.max(1, Math.round(PAGE_H * zoom));
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   canvas.style.width = `${w}px`;
@@ -48,18 +67,12 @@ function drawPdfPage(canvas: HTMLCanvasElement, pageNum: number, zoom: number) {
   ctx.font = '600 16px -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillText(`${title}${pageNum > SECTION_TITLES.length ? ' (cont.)' : ''}`, 44, 84);
 
-  // Realistic body paragraphs & formula box
+  // Distinct body paragraphs
   ctx.fillStyle = '#525252';
   ctx.font = '400 11.5px -apple-system, BlinkMacSystemFont, sans-serif';
-  const lines = [
-    'Proration computes exact remaining seconds in the current billing interval',
-    'and applies half-even rounding to every tax line item before finalizing.',
-    'Credit notes always round toward the customer using ceil(raw) on negative',
-    'deltas so exported monthly journals balance to the exact minor unit.',
-  ];
   let y = 114;
-  for (let p = 0; p < 3; p++) {
-    for (const line of lines) {
+  for (const para of BODY_PARAGRAPHS) {
+    for (const line of para) {
       ctx.fillText(line, 44, y);
       y += 18;
     }
@@ -149,7 +162,8 @@ declare global {
 }
 
 export const PdfViewer = memo(function PdfViewer() {
-  const [zoom, setZoom] = useState(0.92);
+  const [zoomMul, setZoomMul] = useState(1);
+  const [availW, setAvailW] = useState(0);
   const [page, setPage] = useState(1);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
 
@@ -157,10 +171,28 @@ export const PdfViewer = memo(function PdfViewer() {
     window.__smPdfMounts = (window.__smPdfMounts ?? 0) + 1;
   }, []);
 
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const upd = () => {
+      const w = Math.round(el.clientWidth);
+      if (w > 0) setAvailW((prev) => (Math.abs(prev - w) <= 2 ? prev : w));
+    };
+    upd();
+    const ro = new ResizeObserver(upd);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Responsive fit-to-width so narrow panes never clip page edges
+  const fitZoom = availW > 0 ? Math.min(0.92, Math.max(0.24, (availW - 24) / PAGE_W)) : 0.85;
+  const zoom = +(fitZoom * zoomMul).toFixed(3);
+  const compact = availW > 0 && availW < 210;
+
   const onScroll = () => {
     const el = scrollerRef.current;
     if (!el) return;
-    const stride = Math.round(PAGE_H * zoom) + 18;
+    const stride = Math.round(PAGE_H * zoom) + 14;
     const next = Math.max(1, Math.min(TOTAL_PAGES, Math.floor((el.scrollTop + stride * 0.35) / stride) + 1));
     setPage((p) => (p === next ? p : next));
   };
@@ -169,14 +201,14 @@ export const PdfViewer = memo(function PdfViewer() {
     <div className="pdf-shell" data-pdf-viewer="">
       <div className="pdf-bar">
         <span className="pdf-page-label">
-          Page {page} / {TOTAL_PAGES}
+          {compact ? `${page} / ${TOTAL_PAGES}` : `Page ${page} / ${TOTAL_PAGES}`}
         </span>
         <div className="pdf-zoom">
-          <button type="button" className="pane-btn" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.12).toFixed(2)))}>
+          <button type="button" className="pane-btn" aria-label="Zoom out" onClick={() => setZoomMul((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}>
             −
           </button>
-          <span className="pdf-zoom-val">{Math.round(zoom * 100)}%</span>
-          <button type="button" className="pane-btn" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(1.4, +(z + 0.12).toFixed(2)))}>
+          {!compact && <span className="pdf-zoom-val">{Math.round(zoom * 100)}%</span>}
+          <button type="button" className="pane-btn" aria-label="Zoom in" onClick={() => setZoomMul((z) => Math.min(1.6, +(z + 0.15).toFixed(2)))}>
             +
           </button>
         </div>

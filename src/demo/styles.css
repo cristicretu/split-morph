@@ -327,6 +327,7 @@ body {
 }
 
 .pane-tabs {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -335,6 +336,11 @@ body {
   overflow-y: hidden;
   scrollbar-width: none;
   height: 100%;
+}
+
+.pane-tabs:has(.pane-tab:only-of-type) .pane-tab {
+  flex-shrink: 1;
+  max-width: calc(100% - 26px);
 }
 
 .pane-tabs::-webkit-scrollbar {
@@ -566,21 +572,27 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
+  gap: 6px;
+  padding: 0 10px;
   background: #f8f8f6;
   border-bottom: 1px solid var(--line);
   font-size: 11.5px;
   color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .pdf-page-label {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pdf-zoom {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .pdf-zoom-val {
@@ -594,11 +606,11 @@ body {
 .pdf-scroll {
   flex: 1;
   overflow: auto;
-  padding: 18px 0 32px;
+  padding: 14px 12px 28px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 18px;
+  gap: 14px;
 }
 
 .pdf-page-wrap {

@@ -300,10 +300,10 @@ export function solveTree(tree: SplitTree, w: number, h: number, c?: Record<stri
       }
     } else {
       for (let i = 0; i < len; i++) fullSz[i] *= inv;
-      if (row && visN > 1 && tot >= 120 && tot < visN * 120) {
+      if (row && visN > 1 && tot >= 150 && tot < visN * 150) {
         const mins = new Array<number>(len);
-        for (let i = 0; i < len; i++) mins[i] = fullSz[i] > 0 ? 120 : 0;
-        autoFold(mins, visN * 120);
+        for (let i = 0; i < len; i++) mins[i] = fullSz[i] > 0 ? 150 : 0;
+        autoFold(mins, visN * 150);
       }
     }
     let at = from, seen = 0, pSnap: number[] | null = null;

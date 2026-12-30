@@ -484,6 +484,9 @@ const SidebarContent = memo(function SidebarContent({
 
   const [copied, setCopied] = useState(false);
   const openItems = new Set(listOpenItems(shownTree));
+  const openBase = new Set([...openItems].map(resourceIdOf));
+  const focusedBase = resourceIdOf(focusedId);
+  const sidebarItems = items.filter((id) => !id.includes('#'));
   const isSplit = listPanes(shownTree).length >= 2;
   const pendingExtras = EXTRA_ITEMS.filter((item) => !items.includes(item.id));
 
@@ -514,10 +517,10 @@ const SidebarContent = memo(function SidebarContent({
       </div>
 
       <div className="sidebar-list">
-        {items.map((id) => {
+        {sidebarItems.map((id) => {
           const item = getItem(id);
-          const inSplit = openItems.has(id);
-          const focused = focusedId === id;
+          const inSplit = openBase.has(id);
+          const focused = focusedBase === id;
           return (
             <SplitSidebarRow key={id} id={id}>
               <div className={`sb-row ${focused ? 'is-focused' : inSplit ? 'in-split' : ''}`}>
