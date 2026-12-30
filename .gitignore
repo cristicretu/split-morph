@@ -2,5 +2,6 @@ node_modules
 dist
 dist-demo
 video/work
+video/work_v2
 .DS_Store
 *.log
